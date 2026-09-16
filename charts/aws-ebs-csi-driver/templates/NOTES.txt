@@ -5,3 +5,5 @@ To verify that aws-ebs-csi-driver has started, run:
 The `volume-modifier-for-k8s` container is nearing end of life and will no longer be supported after January 31st, 2027: https://github.com/awslabs/volume-modifier-for-k8s/issues/46
 
 The EBS CSI Driver Chart will fail to render if `controller.volumeModificationFeature.enabled` is `true`. To temporarily re-enable the feature, set Helm parameter `controller.volumeModificationFeature.acknowledgeDeprecation=true`. This feature will be removed entirely in releases after January 31st, 2027.
+
+The CSIDriver `preventPodSchedulingIfMissing` flag is enabled by default on Kubernetes 1.37 and later. If using Cluster Autoscaler, extra consideration may be required: https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/master/docs/install.md#volumelimitscaling-support
