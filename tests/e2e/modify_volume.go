@@ -60,6 +60,40 @@ var (
 			ShouldResizeVolume:                    false,
 			ShouldTestInvalidModificationRecovery: false,
 		},
+		"with a new gp3a volumeType annotation": {
+			CreateVolumeParameters: defaultModifyVolumeTestGp3CreateVolumeParameters,
+			ModifyVolumeParameters: map[string]string{
+				testsuites.VolumeType: awscloud.VolumeTypeGP3A,
+				testsuites.Iops:       "1000",
+				testsuites.Throughput: "125",
+			},
+			ShouldResizeVolume:                    false,
+			ShouldTestInvalidModificationRecovery: false,
+		},
+		"with a new io2a volumeType annotation": {
+			CreateVolumeParameters: defaultModifyVolumeTestGp3CreateVolumeParameters,
+			ModifyVolumeParameters: map[string]string{
+				testsuites.VolumeType: awscloud.VolumeTypeIO2A,
+				testsuites.Iops:       "100",
+			},
+			ShouldResizeVolume:                    false,
+			ShouldTestInvalidModificationRecovery: false,
+		},
+		"from gp3a to gp3": {
+			CreateVolumeParameters: map[string]string{
+				ebscsidriver.VolumeTypeKey: awscloud.VolumeTypeGP3A,
+				ebscsidriver.FSTypeKey:     ebscsidriver.FSTypeExt4,
+				ebscsidriver.IopsKey:       "1000",
+				ebscsidriver.ThroughputKey: "125",
+			},
+			ModifyVolumeParameters: map[string]string{
+				testsuites.VolumeType: awscloud.VolumeTypeGP3,
+				testsuites.Iops:       "3000",
+				testsuites.Throughput: "125",
+			},
+			ShouldResizeVolume:                    false,
+			ShouldTestInvalidModificationRecovery: false,
+		},
 		"with a new throughput annotation": {
 			CreateVolumeParameters: defaultModifyVolumeTestGp3CreateVolumeParameters,
 			ModifyVolumeParameters: map[string]string{

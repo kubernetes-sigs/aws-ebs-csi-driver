@@ -89,6 +89,9 @@ spec:
             {{- if .Values.node.legacyXFS }}
             - --legacy-xfs=true
             {{- end}}
+            {{- with .Values.node.fstrimInterval }}
+            - {{ printf "--fstrim-interval=%v" (.) | quote }}
+            {{- end }}
             {{- with .Values.node.loggingFormat }}
             - {{ printf "--logging-format=%v" (.) | quote }}
             {{- end }}

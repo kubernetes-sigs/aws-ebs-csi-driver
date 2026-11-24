@@ -193,6 +193,7 @@ const (
 const (
 	DefaultCSIEndpoint                       = "unix://tmp/csi.sock"
 	DefaultModifyVolumeRequestHandlerTimeout = 2 * time.Second
+	DefaultFstrimInterval                    = 24 * time.Hour
 )
 
 // constants for node-local volumes.

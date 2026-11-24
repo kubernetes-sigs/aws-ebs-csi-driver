@@ -19,6 +19,7 @@ limitations under the License.
 package mounter
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -322,4 +323,9 @@ func (m *NodeMounter) GetVolumeStats(volumePath string) (VolumeStats, error) {
 	stats.UsedBytes = int64(totalBytes - totalFreeBytes)
 
 	return stats, nil
+}
+
+// Trim is not supported on Windows, which sends TRIM itself.
+func (m *NodeMounter) Trim(ctx context.Context, target string) (string, error) {
+	return "", errors.New("fstrim is not supported on Windows")
 }

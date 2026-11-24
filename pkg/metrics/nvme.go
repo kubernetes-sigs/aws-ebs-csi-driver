@@ -48,6 +48,7 @@ const (
 	metricExceededTP      = namespace + "exceeded_tp_seconds_total"
 	metricEC2ExceededIOPS = namespace + "ec2_exceeded_iops_seconds_total"
 	metricEC2ExceededTP   = namespace + "ec2_exceeded_tp_seconds_total"
+	metricTrimOps         = namespace + "trim_ops_total"
 	nvmeCollectorScrapes  = namespace + "nvme_collector_scrapes_total"
 	nvmeCollectorErrors   = namespace + "nvme_collector_errors_total"
 
@@ -64,6 +65,7 @@ const (
 )
 
 // EBSMetrics represents the parsed metrics from the NVMe log page.
+// Blank (_) fields are reserved bytes in the log page.
 type EBSMetrics struct {
 	EBSMagic              uint64
 	ReadOps               uint64
@@ -77,7 +79,9 @@ type EBSMetrics struct {
 	EC2IOPSExceeded       uint64
 	EC2ThroughputExceeded uint64
 	QueueLength           uint64
-	ReservedArea          [416]byte
+	_                     [32]byte
+	TrimOps               uint64
+	_                     [376]byte
 	ReadLatency           Histogram
 	WriteLatency          Histogram
 }
@@ -146,6 +150,7 @@ func NewNVMECollector(path, instanceID string) *NVMECollector {
 			metricExceededTP:        prometheus.NewDesc(metricExceededTP, "The total time, in seconds, that throughput demand exceeded the volume's provisioned throughput performance.", variableLabels, constLabels),
 			metricEC2ExceededIOPS:   prometheus.NewDesc(metricEC2ExceededIOPS, "The total time, in seconds, that the EBS volume exceeded the attached Amazon EC2 instance's maximum IOPS performance.", variableLabels, constLabels),
 			metricEC2ExceededTP:     prometheus.NewDesc(metricEC2ExceededTP, "The total time, in seconds, that the EBS volume exceeded the attached Amazon EC2 instance's maximum throughput performance.", variableLabels, constLabels),
+			metricTrimOps:           prometheus.NewDesc(metricTrimOps, "The total number of completed TRIM operations.", variableLabels, constLabels),
 			metricVolumeQueueLength: prometheus.NewDesc(metricVolumeQueueLength, "The number of read and write operations waiting to be completed.", variableLabels, constLabels),
 			metricReadLatency:       prometheus.NewDesc(metricReadLatency, "The number of read operations completed within each latency bin, in seconds.", variableLabels, constLabels),
 			metricWriteLatency:      prometheus.NewDesc(metricWriteLatency, "The number of write operations completed within each latency bin, in seconds.", variableLabels, constLabels),
@@ -244,6 +249,7 @@ func (c *NVMECollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricExceededTP], prometheus.CounterValue, float64(metrics.EBSThroughputExceeded)/microsecondsInSeconds, volumeID)
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricEC2ExceededIOPS], prometheus.CounterValue, float64(metrics.EC2IOPSExceeded)/microsecondsInSeconds, volumeID)
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricEC2ExceededTP], prometheus.CounterValue, float64(metrics.EC2ThroughputExceeded)/microsecondsInSeconds, volumeID)
+		ch <- prometheus.MustNewConstMetric(c.metrics[metricTrimOps], prometheus.CounterValue, float64(metrics.TrimOps), volumeID)
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricVolumeQueueLength], prometheus.GaugeValue, float64(metrics.QueueLength), volumeID)
 
 		// Read Latency Histogram

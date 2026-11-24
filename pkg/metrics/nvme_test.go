@@ -56,6 +56,7 @@ func TestNewNVMECollector(t *testing.T) {
 		metricExceededTP,
 		metricExceededIOPS,
 		metricExceededTP,
+		metricTrimOps,
 		metricVolumeQueueLength,
 		metricReadLatency,
 		metricWriteLatency,
@@ -129,6 +130,7 @@ func TestParseLogPage(t *testing.T) {
 					TotalWriteTime:        6000,
 					EBSIOPSExceeded:       10,
 					EBSThroughputExceeded: 20,
+					TrimOps:               30,
 				}
 				buf := new(bytes.Buffer)
 				if err := binary.Write(buf, binary.LittleEndian, metrics); err != nil {
@@ -146,6 +148,7 @@ func TestParseLogPage(t *testing.T) {
 				TotalWriteTime:        6000,
 				EBSIOPSExceeded:       10,
 				EBSThroughputExceeded: 20,
+				TrimOps:               30,
 			},
 			wantErr: "",
 		},
@@ -207,6 +210,9 @@ func TestParseLogPage(t *testing.T) {
 			}
 			if got.WriteBytes != tt.want.WriteBytes {
 				t.Errorf("parseLogPage() WriteBytes = %v, want %v", got.WriteBytes, tt.want.WriteBytes)
+			}
+			if got.TrimOps != tt.want.TrimOps {
+				t.Errorf("parseLogPage() TrimOps = %v, want %v", got.TrimOps, tt.want.TrimOps)
 			}
 		})
 	}

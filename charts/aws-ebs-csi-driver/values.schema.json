@@ -560,6 +560,11 @@
           "description": "Warning: This option will be removed in a future release. It is a temporary workaround for users unable to immediately migrate off of older kernel versions. Formats XFS volumes with bigtime=0,inobtcount=0,reflink=0, for mounting onto nodes with linux kernel version <= 5.4. Note that XFS volumes formatted with this option will only have timestamp records until 2038",
           "default": "false"
         },
+        "fstrimInterval": {
+          "type": ["string", "null"],
+          "description": "How often to run fstrim on the filesystems of volumes on Linux nodes, so that EBS can free the blocks they no longer use. Must be in an acceptable time.ParseDuration format, such as 168h. Set to 0s to disable trimming",
+          "default": null
+        },
         "enableMetrics": {
           "type": "boolean",
           "description": "Enable metrics collection for the node pods",

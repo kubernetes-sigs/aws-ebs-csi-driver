@@ -86,6 +86,10 @@ type NodeService struct {
 	mounter  mounter.Mounter
 	inFlight *internal.InFlight
 	options  *Options
+
+	trimMu    sync.Mutex
+	trim      *trimRun
+	unstaging map[string]bool
 	csi.UnimplementedNodeServer
 }
 
@@ -97,12 +101,16 @@ func NewNodeService(o *Options, md metadata.MetadataService, m mounter.Mounter, 
 		go startNotReadyTaintWatcher(k, taintWatcherDuration)
 	}
 
-	return &NodeService{
+	d := &NodeService{
 		metadata: md,
 		mounter:  m,
 		inFlight: internal.NewInFlight(),
 		options:  o,
 	}
+	if o.FstrimInterval > 0 && runtime.GOOS == "linux" {
+		go d.trimFilesystemsPeriodically()
+	}
+	return d
 }
 
 func (d *NodeService) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
@@ -353,6 +361,10 @@ func (d *NodeService) NodeUnstageVolume(ctx context.Context, req *csi.NodeUnstag
 	if refCount > 1 {
 		klog.InfoS("NodeUnstageVolume: found references to device mounted at target path", "refCount", refCount, "device", dev, "target", target)
 	}
+
+	// The filesystem can't be unmounted while fstrim runs on it.
+	allowTrim := d.stopTrim(ctx, target)
+	defer allowTrim()
 
 	klog.V(4).InfoS("NodeUnstageVolume: unmounting", "target", target)
 	err = d.mounter.Unstage(target)

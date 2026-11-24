@@ -834,6 +834,19 @@ func executeDescribeVolumesModificationsTest(t *testing.T, c *cloud, volumeIDs [
 	}
 }
 
+// dryRunMaxIOPSError mimics the EC2 error returned by the IOPS-limit DryRun CreateVolume call,
+// reporting the fallback maximum for the requested volume type.
+func dryRunMaxIOPSError(volumeType types.VolumeType) error {
+	maxIops := gp3FallbackMaxIOPS
+	switch string(volumeType) {
+	case VolumeTypeIO1:
+		maxIops = io1FallbackMaxIOPS
+	case VolumeTypeIO2, VolumeTypeIO2A:
+		maxIops = io2FallbackMaxIOPS
+	}
+	return fmt.Errorf("Volume iops of 2147483647 is too high; maximum is %d.", maxIops)
+}
+
 func TestCreateDisk(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -1083,7 +1096,7 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCopyVolumesInput: &ec2.CopyVolumesInput{
-				Iops: aws.Int32(100),
+				Iops: aws.Int32(10000),
 			},
 			expErr: nil,
 		},
@@ -1149,6 +1162,90 @@ func TestCreateDisk(t *testing.T) {
 			expErr: nil,
 		},
 		{
+			name:       "success: normal with gp3a options",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:      util.GiBToBytes(1),
+				Tags:               map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				AvailabilityZoneID: expZoneID,
+				VolumeType:         VolumeTypeGP3A,
+				IOPS:               1000,
+				Throughput:         125,
+			},
+			expDisk: &Disk{
+				VolumeID:           "vol-test",
+				CapacityGiB:        1,
+				AvailabilityZone:   defaultZone,
+				AvailabilityZoneID: expZoneID,
+			},
+			expCreateVolumeInput: &ec2.CreateVolumeInput{
+				Iops:       aws.Int32(1000),
+				Throughput: aws.Int32(125),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: normal with io2a options",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:      util.GiBToBytes(4),
+				Tags:               map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				AvailabilityZoneID: expZoneID,
+				VolumeType:         VolumeTypeIO2A,
+				IOPS:               100,
+			},
+			expDisk: &Disk{
+				VolumeID:           "vol-test",
+				CapacityGiB:        4,
+				AvailabilityZone:   defaultZone,
+				AvailabilityZoneID: expZoneID,
+			},
+			expCreateVolumeInput: &ec2.CreateVolumeInput{
+				Iops: aws.Int32(100),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: normal with gp3a iopsPerGB",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes: util.GiBToBytes(1),
+				Tags:          map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				VolumeType:    VolumeTypeGP3A,
+				IOPSPerGB:     1000,
+				Throughput:    125,
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      1,
+				AvailabilityZone: defaultZone,
+			},
+			expCreateVolumeInput: &ec2.CreateVolumeInput{
+				Iops:       aws.Int32(1000),
+				Throughput: aws.Int32(125),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: normal with io2a iopsPerGB",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes: util.GiBToBytes(4),
+				Tags:          map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				VolumeType:    VolumeTypeIO2A,
+				IOPSPerGB:     25,
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      4,
+				AvailabilityZone: defaultZone,
+			},
+			expCreateVolumeInput: &ec2.CreateVolumeInput{
+				Iops: aws.Int32(100),
+			},
+			expErr: nil,
+		},
+		{
 			name:       "success: clone gp3 options",
 			volumeName: "vol-test-name",
 			diskOptions: &DiskOptions{
@@ -1168,6 +1265,50 @@ func TestCreateDisk(t *testing.T) {
 			expCopyVolumesInput: &ec2.CopyVolumesInput{
 				Iops:       aws.Int32(3000),
 				Throughput: aws.Int32(125),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: clone gp3a options",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:    util.GiBToBytes(1),
+				Tags:             map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				SourceVolumeID:   "test-vol-id",
+				AvailabilityZone: defaultZone,
+				VolumeType:       VolumeTypeGP3A,
+				IOPSPerGB:        1000,
+				Throughput:       125,
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      1,
+				AvailabilityZone: defaultZone,
+			},
+			expCopyVolumesInput: &ec2.CopyVolumesInput{
+				Iops:       aws.Int32(1000),
+				Throughput: aws.Int32(125),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: clone io2a options",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:    util.GiBToBytes(4),
+				Tags:             map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				SourceVolumeID:   "test-vol-id",
+				AvailabilityZone: defaultZone,
+				VolumeType:       VolumeTypeIO2A,
+				IOPSPerGB:        25,
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      4,
+				AvailabilityZone: defaultZone,
+			},
+			expCopyVolumesInput: &ec2.CopyVolumesInput{
+				Iops: aws.Int32(100),
 			},
 			expErr: nil,
 		},
@@ -1657,7 +1798,7 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCreateVolumeInput: &ec2.CreateVolumeInput{
-				Iops: aws.Int32(2000),
+				Iops: aws.Int32(4000),
 			},
 			expErr: nil,
 		},
@@ -1678,7 +1819,7 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCopyVolumesInput: &ec2.CopyVolumesInput{
-				Iops: aws.Int32(2000),
+				Iops: aws.Int32(4000),
 			},
 			expErr: nil,
 		},
@@ -1697,7 +1838,7 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCreateVolumeInput: &ec2.CreateVolumeInput{
-				Iops: aws.Int32(64000),
+				Iops: aws.Int32(256000),
 			},
 			expErr: nil,
 		},
@@ -1718,7 +1859,7 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCopyVolumesInput: &ec2.CopyVolumesInput{
-				Iops: aws.Int32(64000),
+				Iops: aws.Int32(256000),
 			},
 			expErr: nil,
 		},
@@ -1795,7 +1936,27 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCreateVolumeInput: &ec2.CreateVolumeInput{
-				Iops: aws.Int32(2000),
+				Iops: aws.Int32(4000),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: multi-attach with IO2A",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:      util.GiBToBytes(4),
+				Tags:               map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				VolumeType:         VolumeTypeIO2A,
+				MultiAttachEnabled: true,
+				IOPS:               100,
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      4,
+				AvailabilityZone: defaultZone,
+			},
+			expCreateVolumeInput: &ec2.CreateVolumeInput{
+				Iops: aws.Int32(100),
 			},
 			expErr: nil,
 		},
@@ -1817,7 +1978,7 @@ func TestCreateDisk(t *testing.T) {
 				AvailabilityZone: defaultZone,
 			},
 			expCopyVolumesInput: &ec2.CopyVolumesInput{
-				Iops: aws.Int32(2000),
+				Iops: aws.Int32(4000),
 			},
 
 			expErr: nil,
@@ -1861,6 +2022,28 @@ func TestCreateDisk(t *testing.T) {
 			},
 			expCopyVolumesInput: &ec2.CopyVolumesInput{
 				Iops: aws.Int32(200),
+			},
+			expErr: nil,
+		},
+		{
+			name:       "success: clone multi-attach with IO2A",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:      util.GiBToBytes(4),
+				Tags:               map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				VolumeType:         VolumeTypeIO2A,
+				MultiAttachEnabled: true,
+				IOPS:               100,
+				AvailabilityZone:   defaultZone,
+				SourceVolumeID:     "vol-test-id",
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      4,
+				AvailabilityZone: defaultZone,
+			},
+			expCopyVolumesInput: &ec2.CopyVolumesInput{
+				Iops: aws.Int32(100),
 			},
 			expErr: nil,
 		},
@@ -2041,7 +2224,33 @@ func TestCreateDisk(t *testing.T) {
 				mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
 					func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
 						if input.DryRun != nil && *input.DryRun {
-							return nil, errors.New("Volume iops of 2147483647 is too high; maximum is 16000.")
+							return nil, dryRunMaxIOPSError(input.VolumeType)
+						}
+						expectedVolumeType := tc.diskOptions.VolumeType
+						if expectedVolumeType == "" {
+							expectedVolumeType = VolumeTypeGP3
+						}
+						if input.VolumeType != types.VolumeType(expectedVolumeType) {
+							t.Errorf("Expected volume type %q, got %q", expectedVolumeType, input.VolumeType)
+						}
+						if got := aws.ToBool(input.MultiAttachEnabled); got != tc.diskOptions.MultiAttachEnabled {
+							t.Errorf("Expected multi-attach enabled %t, got %t", tc.diskOptions.MultiAttachEnabled, got)
+						}
+						if !reflect.DeepEqual(input.Iops, tc.expCreateVolumeInput.Iops) {
+							t.Errorf("Expected IOPS %d, got %d", aws.ToInt32(tc.expCreateVolumeInput.Iops), aws.ToInt32(input.Iops))
+						}
+						if !reflect.DeepEqual(input.Throughput, tc.expCreateVolumeInput.Throughput) {
+							t.Errorf("Expected throughput %d, got %d", aws.ToInt32(tc.expCreateVolumeInput.Throughput), aws.ToInt32(input.Throughput))
+						}
+						expectedZone := tc.diskOptions.AvailabilityZone
+						if expectedZone == "" && tc.diskOptions.AvailabilityZoneID == "" {
+							expectedZone = defaultZone
+						}
+						if got := aws.ToString(input.AvailabilityZone); got != expectedZone {
+							t.Errorf("Expected availability zone %q, got %q", expectedZone, got)
+						}
+						if got := aws.ToString(input.AvailabilityZoneId); got != tc.diskOptions.AvailabilityZoneID {
+							t.Errorf("Expected availability zone ID %q, got %q", tc.diskOptions.AvailabilityZoneID, got)
 						}
 						if input.TrimOnAttach != tc.expCreateVolumeInput.TrimOnAttach {
 							t.Errorf("Expected TrimOnAttach %q, got %q", tc.expCreateVolumeInput.TrimOnAttach, input.TrimOnAttach)
@@ -2075,18 +2284,37 @@ func TestCreateDisk(t *testing.T) {
 					}, nil)
 				}
 			} else if tc.expCopyVolumesInput != nil {
-				mockEC2.EXPECT().CopyVolumes(testutil.AnyContext(), testutil.EC2Input(&ec2.CopyVolumesInput{}), testutil.EC2Options()).Return(&ec2.CopyVolumesOutput{
-					Volumes: []types.Volume{
-						{
-							VolumeId:           aws.String(tc.diskOptions.Tags[VolumeNameTagKey]),
-							Size:               aws.Int32(util.BytesToGiB(tc.diskOptions.CapacityBytes)),
-							State:              types.VolumeState(volState),
-							AvailabilityZone:   aws.String(resolvedZone),
-							AvailabilityZoneId: aws.String(resolvedZoneID),
-							OutpostArn:         aws.String(tc.diskOptions.OutpostArn),
-						},
-					},
-				}, tc.expCopyVolumesErr)
+				mockEC2.EXPECT().CopyVolumes(testutil.AnyContext(), testutil.EC2Input(&ec2.CopyVolumesInput{}), testutil.EC2Options()).DoAndReturn(
+					func(_ context.Context, input *ec2.CopyVolumesInput, _ ...func(*ec2.Options)) (*ec2.CopyVolumesOutput, error) {
+						expectedVolumeType := tc.diskOptions.VolumeType
+						if expectedVolumeType == "" {
+							expectedVolumeType = VolumeTypeGP3
+						}
+						if input.VolumeType != types.VolumeType(expectedVolumeType) {
+							t.Errorf("Expected volume type %q, got %q", expectedVolumeType, input.VolumeType)
+						}
+						if got := aws.ToBool(input.MultiAttachEnabled); got != tc.diskOptions.MultiAttachEnabled {
+							t.Errorf("Expected multi-attach enabled %t, got %t", tc.diskOptions.MultiAttachEnabled, got)
+						}
+						if !reflect.DeepEqual(input.Iops, tc.expCopyVolumesInput.Iops) {
+							t.Errorf("Expected IOPS %d, got %d", aws.ToInt32(tc.expCopyVolumesInput.Iops), aws.ToInt32(input.Iops))
+						}
+						if !reflect.DeepEqual(input.Throughput, tc.expCopyVolumesInput.Throughput) {
+							t.Errorf("Expected throughput %d, got %d", aws.ToInt32(tc.expCopyVolumesInput.Throughput), aws.ToInt32(input.Throughput))
+						}
+						return &ec2.CopyVolumesOutput{
+							Volumes: []types.Volume{
+								{
+									VolumeId:           aws.String(tc.diskOptions.Tags[VolumeNameTagKey]),
+									Size:               aws.Int32(util.BytesToGiB(tc.diskOptions.CapacityBytes)),
+									State:              types.VolumeState(volState),
+									AvailabilityZone:   aws.String(resolvedZone),
+									AvailabilityZoneId: aws.String(resolvedZoneID),
+									OutpostArn:         aws.String(tc.diskOptions.OutpostArn),
+								},
+							},
+						}, tc.expCopyVolumesErr
+					})
 				mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumesInput{})).Return(&ec2.DescribeVolumesOutput{
 					Volumes: []types.Volume{
 						{
@@ -2105,7 +2333,7 @@ func TestCreateDisk(t *testing.T) {
 				mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
 					func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
 						if input.DryRun != nil && *input.DryRun {
-							return nil, errors.New("Volume iops of 2147483647 is too high; maximum is 16000.")
+							return nil, dryRunMaxIOPSError(input.VolumeType)
 						}
 						return nil, errors.New("unexpected non-dry-run call")
 					}).AnyTimes()
@@ -3826,17 +4054,18 @@ func TestDeleteSnapshot(t *testing.T) {
 
 func TestResizeOrModifyDisk(t *testing.T) {
 	testCases := []struct {
-		name                string
-		volumeID            string
-		existingVolume      *types.Volume
-		existingVolumeError error
-		modifiedVolume      *ec2.ModifyVolumeOutput
-		modifiedVolumeError error
-		descModVolume       *ec2.DescribeVolumesModificationsOutput
-		reqSizeGiB          int32
-		modifyDiskOptions   *ModifyDiskOptions
-		expErr              error
-		shouldCallDescribe  bool
+		name                 string
+		volumeID             string
+		existingVolume       *types.Volume
+		existingVolumeError  error
+		modifiedVolume       *ec2.ModifyVolumeOutput
+		modifiedVolumeError  error
+		expModifyVolumeInput *ec2.ModifyVolumeInput
+		descModVolume        *ec2.DescribeVolumesModificationsOutput
+		reqSizeGiB           int32
+		modifyDiskOptions    *ModifyDiskOptions
+		expErr               error
+		shouldCallDescribe   bool
 	}{
 		{
 			name:     "success: normal resize",
@@ -3936,6 +4165,75 @@ func TestResizeOrModifyDisk(t *testing.T) {
 			},
 			reqSizeGiB:         1,
 			expErr:             nil,
+			shouldCallDescribe: true,
+		},
+		{
+			name:     "success: modify volume type to gp3a",
+			volumeID: "vol-test",
+			existingVolume: &types.Volume{
+				VolumeId:         aws.String("vol-test"),
+				AvailabilityZone: aws.String(defaultZone),
+				VolumeType:       types.VolumeTypeGp3,
+				Size:             aws.Int32(1),
+				Iops:             aws.Int32(3000),
+				Throughput:       aws.Int32(125),
+			},
+			modifyDiskOptions: &ModifyDiskOptions{
+				VolumeType: VolumeTypeGP3A,
+				IOPS:       1000,
+				Throughput: 125,
+			},
+			modifiedVolume: &ec2.ModifyVolumeOutput{
+				VolumeModification: &types.VolumeModification{
+					VolumeId:          aws.String("vol-test"),
+					TargetSize:        aws.Int32(1),
+					TargetVolumeType:  types.VolumeType(VolumeTypeGP3A),
+					TargetIops:        aws.Int32(1000),
+					TargetThroughput:  aws.Int32(125),
+					ModificationState: types.VolumeModificationStateCompleted,
+				},
+			},
+			expModifyVolumeInput: &ec2.ModifyVolumeInput{
+				VolumeId:   aws.String("vol-test"),
+				Size:       aws.Int32(1),
+				VolumeType: types.VolumeType(VolumeTypeGP3A),
+				Iops:       aws.Int32(1000),
+				Throughput: aws.Int32(125),
+			},
+			reqSizeGiB:         1,
+			shouldCallDescribe: true,
+		},
+		{
+			name:     "success: modify volume type to io2a",
+			volumeID: "vol-test",
+			existingVolume: &types.Volume{
+				VolumeId:         aws.String("vol-test"),
+				AvailabilityZone: aws.String(defaultZone),
+				VolumeType:       types.VolumeTypeGp3,
+				Size:             aws.Int32(4),
+				Iops:             aws.Int32(3000),
+				Throughput:       aws.Int32(125),
+			},
+			modifyDiskOptions: &ModifyDiskOptions{
+				VolumeType: VolumeTypeIO2A,
+				IOPS:       100,
+			},
+			modifiedVolume: &ec2.ModifyVolumeOutput{
+				VolumeModification: &types.VolumeModification{
+					VolumeId:          aws.String("vol-test"),
+					TargetSize:        aws.Int32(4),
+					TargetVolumeType:  types.VolumeType(VolumeTypeIO2A),
+					TargetIops:        aws.Int32(100),
+					ModificationState: types.VolumeModificationStateCompleted,
+				},
+			},
+			expModifyVolumeInput: &ec2.ModifyVolumeInput{
+				VolumeId:   aws.String("vol-test"),
+				Size:       aws.Int32(4),
+				VolumeType: types.VolumeType(VolumeTypeIO2A),
+				Iops:       aws.Int32(100),
+			},
+			reqSizeGiB:         4,
 			shouldCallDescribe: true,
 		},
 		{
@@ -4186,7 +4484,15 @@ func TestResizeOrModifyDisk(t *testing.T) {
 			mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).Return(nil, &smithy.GenericAPIError{Code: "DryRunOperation"}).AnyTimes()
 
 			if tc.modifiedVolume != nil || tc.modifiedVolumeError != nil {
-				mockEC2.EXPECT().ModifyVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.ModifyVolumeInput{}), testutil.EC2Options()).Return(tc.modifiedVolume, tc.modifiedVolumeError).MinTimes(1)
+				modifyVolumeCall := mockEC2.EXPECT().ModifyVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.ModifyVolumeInput{}), testutil.EC2Options())
+				if tc.expModifyVolumeInput != nil {
+					modifyVolumeCall.DoAndReturn(func(_ context.Context, input *ec2.ModifyVolumeInput, _ ...func(*ec2.Options)) (*ec2.ModifyVolumeOutput, error) {
+						assert.Equal(t, tc.expModifyVolumeInput, input)
+						return tc.modifiedVolume, tc.modifiedVolumeError
+					}).MinTimes(1)
+				} else {
+					modifyVolumeCall.Return(tc.modifiedVolume, tc.modifiedVolumeError).MinTimes(1)
+				}
 			}
 			if tc.descModVolume != nil {
 				mockEC2.EXPECT().DescribeVolumesModifications(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumesModificationsInput{}), testutil.EC2Options()).Return(tc.descModVolume, nil).MinTimes(1)
@@ -5546,10 +5852,28 @@ func TestExtractMaxIOPSFromError(t *testing.T) {
 			volumeType:      "gp3",
 		},
 		{
+			name:            "Success: Properly gets expectedMaxIOPS from gp3a Error",
+			err:             errors.New("operation error EC2: CreateVolume, api error InvalidParameterValue: Volume iops of 2147483647 is too high; maximum is 16000."),
+			expectedMaxIOPS: 16000,
+			volumeType:      VolumeTypeGP3A,
+		},
+		{
 			name:            "Success: Properly gets expectedMaxIOPS from io2 Error",
 			err:             errors.New("An error occurred (InvalidParameterCombination) when calling the CreateVolume operation: io2 volumes configured with greater than 64 TiB or 256K IOPS or 1000:1 IOPS:GB ratio are not supported."),
 			expectedMaxIOPS: 256000,
 			volumeType:      "io2",
+		},
+		{
+			name:            "Success: Properly gets expectedMaxIOPS from io2a Error",
+			err:             errors.New("operation error EC2: CreateVolume, api error InvalidParameterValue: Volume iops of 2147483647 is too high; maximum is 256000."),
+			expectedMaxIOPS: 256000,
+			volumeType:      VolumeTypeIO2A,
+		},
+		{
+			name:            "Success: Properly gets expectedMaxIOPS from io2a Error expressed in thousands",
+			err:             errors.New("An error occurred (InvalidParameterCombination) when calling the CreateVolume operation: io2a volumes configured with greater than 64 TiB or 256K IOPS or 1000:1 IOPS:GB ratio are not supported."),
+			expectedMaxIOPS: 256000,
+			volumeType:      VolumeTypeIO2A,
 		},
 		{
 			name:            "Success: Properly gets expectedMaxIOPS from other possible io2 Error",
@@ -5752,6 +6076,56 @@ func TestGetVolumeLimits(t *testing.T) {
 			expectCaching: true,
 		},
 		{
+			name:       "cache miss: io2a uses io2 limits",
+			volumeType: VolumeTypeIO2A,
+			azParams: getVolumeLimitsParams{
+				availabilityZoneId: *aws.String("use1-az1"),
+			},
+			createVolumeErr: errors.New("operation error EC2: CreateVolume, api error InvalidParameterValue: Volume iops of 2147483647 is too high; maximum is 256000."),
+			expectedLimits: iopsLimits{
+				maxIops:      256000,
+				minIops:      100,
+				maxIopsPerGb: 1000,
+			},
+			expectCaching: true,
+		},
+		{
+			name:            "cache miss: gp3a fallback to hardcoded limits",
+			volumeType:      VolumeTypeGP3A,
+			createVolumeErr: errors.New("Generic error message"),
+			expectedLimits: iopsLimits{
+				maxIops:      gp3FallbackMaxIOPS,
+				minIops:      gp3aMinTotalIOPS,
+				maxIopsPerGb: gp3MaxIOPSPerGB,
+			},
+			expectCaching: false,
+		},
+		{
+			name:            "cache miss: io2a fallback to hardcoded limits",
+			volumeType:      VolumeTypeIO2A,
+			createVolumeErr: errors.New("Generic error message"),
+			expectedLimits: iopsLimits{
+				maxIops:      io2FallbackMaxIOPS,
+				minIops:      io2MinTotalIOPS,
+				maxIopsPerGb: io2MaxIOPSPerGB,
+			},
+			expectCaching: false,
+		},
+		{
+			name:       "cache miss: gp3a uses lower IOPS floor",
+			volumeType: VolumeTypeGP3A,
+			azParams: getVolumeLimitsParams{
+				availabilityZoneId: *aws.String("use1-az1"),
+			},
+			createVolumeErr: errors.New("An error occurred (InvalidParameterValue) when calling the CreateVolume operation: Volume iops of 200000 is too high; maximum is 16000."),
+			expectedLimits: iopsLimits{
+				maxIops:      16000,
+				minIops:      1000,
+				maxIopsPerGb: 500,
+			},
+			expectCaching: true,
+		},
+		{
 			name:       "cache miss: io1 fallback to hardcoded limits",
 			volumeType: VolumeTypeIO1,
 			azParams: getVolumeLimitsParams{
@@ -5845,6 +6219,18 @@ func TestGetVolumeLimits(t *testing.T) {
 						}
 						if input.Iops == nil || *input.Iops != math.MaxInt32 {
 							t.Error("Expected IOPS to be set to MaxInt32")
+						}
+						if input.VolumeType != types.VolumeType(tc.volumeType) {
+							t.Errorf("Expected volume type %q, got %q", tc.volumeType, input.VolumeType)
+						}
+						if got := aws.ToString(input.AvailabilityZone); got != tc.azParams.availabilityZone {
+							t.Errorf("Expected availability zone %q, got %q", tc.azParams.availabilityZone, got)
+						}
+						if got := aws.ToString(input.AvailabilityZoneId); got != tc.azParams.availabilityZoneId {
+							t.Errorf("Expected availability zone ID %q, got %q", tc.azParams.availabilityZoneId, got)
+						}
+						if got := aws.ToString(input.OutpostArn); got != tc.azParams.outpostArn {
+							t.Errorf("Expected Outpost ARN %q, got %q", tc.azParams.outpostArn, got)
 						}
 						return nil, tc.createVolumeErr
 					})

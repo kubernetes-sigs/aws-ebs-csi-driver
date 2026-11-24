@@ -98,6 +98,8 @@ type Options struct {
 	LegacyXFSProgs bool
 	// CsiMountPointPath is the path where CSI volumes are expected to be mounted on the node.
 	CsiMountPointPath string
+	// FstrimInterval is how often fstrim runs on the filesystems mounted under CsiMountPointPath. 0 disables it.
+	FstrimInterval time.Duration
 	// MetadataSources dictates which sources are used to retrieve instance metadata.
 	// The driver will attempt to rely on each source in order until one succeeds.
 	// Valid options include 'imds' and 'kubernetes'.
@@ -139,6 +141,7 @@ func (o *Options) AddFlags(f *flag.FlagSet) {
 		f.BoolVar(&o.WindowsHostProcess, "windows-host-process", false, "ALPHA: Indicates whether the driver is running in a Windows privileged container")
 		f.BoolVar(&o.LegacyXFSProgs, "legacy-xfs", false, "Warning: This option will be removed in a future version of EBS CSI Driver. Formats XFS volumes with `bigtime=0,inobtcount=0,reflink=0,nrext64=0`, so that they can be mounted onto nodes with linux kernel ≤ v5.4. Volumes formatted with this option may experience issues after 2038, and will be unable to use some XFS features (for example, reflinks).")
 		f.StringVar(&o.CsiMountPointPath, "csi-mount-point-prefix", "", "A prefix of the mountpoints of all CSI-managed volumes. If this value is non-empty, all volumes mounted to a path beginning with the provided value are assumed to be CSI volumes owned by the EBS CSI Driver and safe to treat as such (for example, by exposing volume metrics).")
+		f.DurationVar(&o.FstrimInterval, "fstrim-interval", DefaultFstrimInterval, "How often to run fstrim on the filesystems of the volumes staged on the node, so that EBS can free the blocks that they no longer use. Requires --csi-mount-point-prefix. 0 disables trimming.")
 	}
 }
 

@@ -21,6 +21,7 @@ controller:
         name: kube-root-ca.crt
 node:
   volumeAttachLimit: 25
+  fstrimInterval: 0s
   metadataSources: metadata-labeler
 sidecars:
   provisioner:

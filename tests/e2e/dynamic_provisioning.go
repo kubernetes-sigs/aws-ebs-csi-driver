@@ -65,7 +65,7 @@ var _ = Describe("[ebs-csi-e2e] [functional] Dynamic Provisioning", func() {
 				ebscsidriver.VolumeTypeKey: volumeType,
 				ebscsidriver.FSTypeKey:     fsType,
 			}
-			if volumeType == awscloud.VolumeTypeIO1 || volumeType == awscloud.VolumeTypeIO2 {
+			if volumeType == awscloud.VolumeTypeIO1 || volumeType == awscloud.VolumeTypeIO2 || volumeType == awscloud.VolumeTypeIO2A {
 				createVolumeParameters[ebscsidriver.IopsKey] = testsuites.DefaultIopsIoVolumes
 			}
 
@@ -102,7 +102,7 @@ var _ = Describe("[ebs-csi-e2e] [functional] Dynamic Provisioning", func() {
 			ebscsidriver.FSTypeKey:     ebscsidriver.FSTypeExt4,
 			ebscsidriver.EncryptedKey:  "true",
 		}
-		if volumeType == awscloud.VolumeTypeIO1 || volumeType == awscloud.VolumeTypeIO2 {
+		if volumeType == awscloud.VolumeTypeIO1 || volumeType == awscloud.VolumeTypeIO2 || volumeType == awscloud.VolumeTypeIO2A {
 			createVolumeParameters[ebscsidriver.IopsKey] = testsuites.DefaultIopsIoVolumes
 		}
 
@@ -268,62 +268,65 @@ var _ = Describe("[ebs-csi-e2e] [functional] Dynamic Provisioning", func() {
 		test.Run(cs, ns)
 	})
 
-	It("should succeed multi-attach with dynamically provisioned IO2 block device", func() {
-		zone := multiAttachZone(cs)
-		if zone == "" {
-			Fail("no availability zone has two or more schedulable worker nodes; multi-attach requires a cluster with at least two nodes in one AZ")
-		}
-		volumeBindingMode := storagev1.VolumeBindingWaitForFirstConsumer
-		allowedTopologyValues := []string{zone}
-		pods := []testsuites.PodDetails{
-			{
-				Volumes: []testsuites.VolumeDetails{
-					{
-						CreateVolumeParameters: map[string]string{
-							ebscsidriver.VolumeTypeKey: awscloud.VolumeTypeIO2,
-							ebscsidriver.IopsKey:       testsuites.DefaultIopsIoVolumes,
+	for _, multiAttachVolumeType := range []string{awscloud.VolumeTypeIO2, awscloud.VolumeTypeIO2A} {
+		volumeType := multiAttachVolumeType
+		It(fmt.Sprintf("should succeed multi-attach with dynamically provisioned %s block device", volumeType), func() {
+			zone := multiAttachZone(cs)
+			if zone == "" {
+				Fail("no availability zone has two or more schedulable worker nodes; multi-attach requires a cluster with at least two nodes in one AZ")
+			}
+			volumeBindingMode := storagev1.VolumeBindingWaitForFirstConsumer
+			allowedTopologyValues := []string{zone}
+			pods := []testsuites.PodDetails{
+				{
+					Volumes: []testsuites.VolumeDetails{
+						{
+							CreateVolumeParameters: map[string]string{
+								ebscsidriver.VolumeTypeKey: volumeType,
+								ebscsidriver.IopsKey:       testsuites.DefaultIopsIoVolumes,
+							},
+							ClaimSize:  driver.MinimumSizeForVolumeType(volumeType),
+							VolumeMode: testsuites.Block,
+							VolumeDevice: testsuites.VolumeDeviceDetails{
+								NameGenerate: "test-block-volume-",
+								DevicePath:   "/dev/xvda",
+							},
+							AccessMode:            v1.ReadWriteMany,
+							VolumeBindingMode:     &volumeBindingMode,
+							AllowedTopologyValues: allowedTopologyValues,
 						},
-						ClaimSize:  driver.MinimumSizeForVolumeType(awscloud.VolumeTypeIO2),
-						VolumeMode: testsuites.Block,
-						VolumeDevice: testsuites.VolumeDeviceDetails{
-							NameGenerate: "test-block-volume-",
-							DevicePath:   "/dev/xvda",
-						},
-						AccessMode:            v1.ReadWriteMany,
-						VolumeBindingMode:     &volumeBindingMode,
-						AllowedTopologyValues: allowedTopologyValues,
 					},
 				},
-			},
-			{
-				Volumes: []testsuites.VolumeDetails{
-					{
-						CreateVolumeParameters: map[string]string{
-							ebscsidriver.VolumeTypeKey: awscloud.VolumeTypeIO2,
-							ebscsidriver.IopsKey:       testsuites.DefaultIopsIoVolumes,
+				{
+					Volumes: []testsuites.VolumeDetails{
+						{
+							CreateVolumeParameters: map[string]string{
+								ebscsidriver.VolumeTypeKey: volumeType,
+								ebscsidriver.IopsKey:       testsuites.DefaultIopsIoVolumes,
+							},
+							ClaimSize:  driver.MinimumSizeForVolumeType(volumeType),
+							VolumeMode: testsuites.Block,
+							VolumeDevice: testsuites.VolumeDeviceDetails{
+								NameGenerate: "test-block-volume-",
+								DevicePath:   "/dev/xvda",
+							},
+							AccessMode:        v1.ReadWriteMany,
+							VolumeBindingMode: &volumeBindingMode,
 						},
-						ClaimSize:  driver.MinimumSizeForVolumeType(awscloud.VolumeTypeIO2),
-						VolumeMode: testsuites.Block,
-						VolumeDevice: testsuites.VolumeDeviceDetails{
-							NameGenerate: "test-block-volume-",
-							DevicePath:   "/dev/xvda",
-						},
-						AccessMode:        v1.ReadWriteMany,
-						VolumeBindingMode: &volumeBindingMode,
 					},
 				},
-			},
-		}
-		test := testsuites.DynamicallyProvisionedMultiAttachTest{
-			CSIDriver:  ebsDriver,
-			Pods:       pods,
-			VolumeMode: testsuites.Block,
-			VolumeType: awscloud.VolumeTypeIO2,
-			AccessMode: v1.ReadWriteMany,
-			RunningPod: true,
-		}
-		test.Run(cs, ns)
-	})
+			}
+			test := testsuites.DynamicallyProvisionedMultiAttachTest{
+				CSIDriver:  ebsDriver,
+				Pods:       pods,
+				VolumeMode: testsuites.Block,
+				VolumeType: volumeType,
+				AccessMode: v1.ReadWriteMany,
+				RunningPod: true,
+			}
+			test.Run(cs, ns)
+		})
+	}
 
 	It("should succeed multi-attach with dynamically provisioned IO1 block device", func() {
 		zone := multiAttachZone(cs)

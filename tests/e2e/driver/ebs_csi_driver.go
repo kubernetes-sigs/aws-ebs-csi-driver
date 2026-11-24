@@ -131,9 +131,9 @@ func MinimumSizeForVolumeType(volumeType string) string {
 	switch volumeType {
 	case "st1", "sc1":
 		return "500Gi"
-	case "gp2", "gp3":
+	case "gp2", "gp3", "gp3a":
 		return "1Gi"
-	case "io1", "io2":
+	case "io1", "io2", "io2a":
 		return "4Gi"
 	case "standard":
 		return "10Gi"

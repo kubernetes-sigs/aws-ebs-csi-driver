@@ -22,6 +22,8 @@ limitations under the License.
 package mounter
 
 import (
+	"context"
+
 	mountutils "k8s.io/mount-utils"
 )
 
@@ -48,6 +50,7 @@ type Mounter interface {
 	IsBlockDevice(fullPath string) (bool, error)
 	GetBlockSizeBytes(devicePath string) (int64, error)
 	GetVolumeStats(volumePath string) (VolumeStats, error)
+	Trim(ctx context.Context, target string) (string, error)
 }
 
 // VolumeStats holds volume stats returned by GetVolumeStats.

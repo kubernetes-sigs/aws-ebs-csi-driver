@@ -56,10 +56,14 @@ const (
 	VolumeTypeIO1 = "io1"
 	// VolumeTypeIO2 represents a provisioned IOPS SSD type of volume.
 	VolumeTypeIO2 = "io2"
+	// VolumeTypeIO2A represents a provisioned IOPS SSD volume type.
+	VolumeTypeIO2A = "io2a"
 	// VolumeTypeGP2 represents a general purpose SSD type of volume.
 	VolumeTypeGP2 = "gp2"
 	// VolumeTypeGP3 represents a general purpose SSD type of volume.
 	VolumeTypeGP3 = "gp3"
+	// VolumeTypeGP3A represents a general purpose SSD volume type.
+	VolumeTypeGP3A = "gp3a"
 	// VolumeTypeSC1 represents a cold HDD (sc1) type of volume.
 	VolumeTypeSC1 = "sc1"
 	// VolumeTypeST1 represents a throughput-optimized HDD type of volume.
@@ -80,14 +84,17 @@ const (
 	gp3FallbackMaxIOPS = 16000
 	gp3MinTotalIOPS    = 3000
 	gp3MaxIOPSPerGB    = 500
+	gp3aMinTotalIOPS   = 1000
 )
 
 var (
 	ValidVolumeTypes = []string{
 		VolumeTypeIO1,
 		VolumeTypeIO2,
+		VolumeTypeIO2A,
 		VolumeTypeGP2,
 		VolumeTypeGP3,
+		VolumeTypeGP3A,
 		VolumeTypeSC1,
 		VolumeTypeST1,
 		VolumeTypeStandard,
@@ -3134,9 +3141,9 @@ func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams
 		switch volType {
 		case VolumeTypeIO1:
 			iopsLimits.maxIops = io1FallbackMaxIOPS
-		case VolumeTypeIO2:
+		case VolumeTypeIO2, VolumeTypeIO2A:
 			iopsLimits.maxIops = io2FallbackMaxIOPS
-		case VolumeTypeGP3:
+		case VolumeTypeGP3, VolumeTypeGP3A:
 			iopsLimits.maxIops = gp3FallbackMaxIOPS
 		}
 	}
@@ -3146,11 +3153,14 @@ func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams
 	case VolumeTypeIO1:
 		iopsLimits.minIops = io1MinTotalIOPS
 		iopsLimits.maxIopsPerGb = io1MaxIOPSPerGB
-	case VolumeTypeIO2:
+	case VolumeTypeIO2, VolumeTypeIO2A:
 		iopsLimits.minIops = io2MinTotalIOPS
 		iopsLimits.maxIopsPerGb = io2MaxIOPSPerGB
 	case VolumeTypeGP3:
 		iopsLimits.minIops = gp3MinTotalIOPS
+		iopsLimits.maxIopsPerGb = gp3MaxIOPSPerGB
+	case VolumeTypeGP3A:
+		iopsLimits.minIops = gp3aMinTotalIOPS
 		iopsLimits.maxIopsPerGb = gp3MaxIOPSPerGB
 	default:
 		klog.V(5).InfoS("[Debug] No known limits for volume type, not performing capping", "volumeType", volumeType)

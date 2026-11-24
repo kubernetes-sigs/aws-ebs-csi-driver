@@ -465,6 +465,10 @@ node:
   # Formats XFS volumes with bigtime=0,inobtcount=0,reflink=0, for mounting onto nodes with linux kernel version <= 5.4.
   # Note that XFS volumes formatted with this option will only have timestamp records until 2038.
   legacyXFS: false
+  # How often to run fstrim on the filesystems of volumes on Linux nodes, so that EBS can free the blocks they no longer use.
+  # Must be in an acceptable time.ParseDuration format, such as 168h.
+  # Set to 0s to disable trimming.
+  fstrimInterval:
   # The number of attachment slots to reserve for system use (and not to be used for CSI volumes)
   # When this parameter is not specified (or set to -1), the EBS CSI Driver will attempt to determine the number of reserved slots via heuristic
   # Cannot be specified at the same time as `node.volumeAttachLimit`
