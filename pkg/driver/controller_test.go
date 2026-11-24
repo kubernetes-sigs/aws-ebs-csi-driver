@@ -1043,6 +1043,84 @@ func TestCreateVolume(t *testing.T) {
 			},
 		},
 		{
+			name: "success with trimOnAttach",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "vol-test",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						TrimOnAttachKey: "enabled",
+					},
+				}
+
+				mockDisk := &cloud.Disk{
+					VolumeID:         req.GetName(),
+					AvailabilityZone: expZone,
+					CapacityGiB:      util.BytesToGiB(stdVolSize),
+				}
+
+				mockCtl := gomock.NewController(t)
+				defer mockCtl.Finish()
+
+				mockCloud := cloud.NewMockCloud(mockCtl)
+				expectedOpts := &cloud.DiskOptions{
+					CapacityBytes: stdVolSize,
+					TrimOnAttach:  "enabled",
+					Tags: map[string]string{
+						cloud.VolumeNameTagKey:   req.GetName(),
+						cloud.AwsEbsDriverTagKey: "true",
+					},
+				}
+				mockCloud.EXPECT().CreateDisk(gomock.Eq(t.Context()), gomock.Eq(req.GetName()),
+					gomock.Eq(expectedOpts)).Return(mockDisk, nil)
+
+				awsDriver := ControllerService{
+					cloud:    mockCloud,
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				if _, err := awsDriver.CreateVolume(t.Context(), req); err != nil {
+					t.Fatalf("CreateVolume failed: %v", err)
+				}
+			},
+		},
+		{
+			name: "fail with trimOnAttach when cloning a volume",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "vol-test",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						TrimOnAttachKey: "enabled",
+					},
+					VolumeContentSource: &csi.VolumeContentSource{
+						Type: &csi.VolumeContentSource_Volume{
+							Volume: &csi.VolumeContentSource_VolumeSource{
+								VolumeId: "volume-id",
+							},
+						},
+					},
+				}
+
+				mockCtl := gomock.NewController(t)
+				defer mockCtl.Finish()
+
+				awsDriver := ControllerService{
+					cloud:    cloud.NewMockCloud(mockCtl),
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				_, err := awsDriver.CreateVolume(t.Context(), req)
+				checkExpectedErrorCode(t, err, codes.InvalidArgument)
+			},
+		},
+		{
 			name: "fail with invalid initialization rate value",
 			testFunc: func(t *testing.T) {
 				t.Helper()
@@ -1911,11 +1989,13 @@ func TestCreateVolume(t *testing.T) {
 					CapacityRange:      capRange,
 					VolumeCapabilities: stdVolCap,
 					Parameters: map[string]string{
-						VolumeTypeKey: cloud.VolumeTypeGP3,
-						IopsKey:       "5000",
+						VolumeTypeKey:   cloud.VolumeTypeGP3,
+						IopsKey:         "5000",
+						TrimOnAttachKey: "enabled",
 					},
 					MutableParameters: map[string]string{
-						IopsKey: "4000",
+						IopsKey:                     "4000",
+						ModificationKeyTrimOnAttach: "disabled",
 					},
 				}
 
@@ -1935,6 +2015,7 @@ func TestCreateVolume(t *testing.T) {
 					CapacityBytes: volSize,
 					VolumeType:    cloud.VolumeTypeGP3,
 					IOPS:          4000,
+					TrimOnAttach:  "disabled",
 					Tags: map[string]string{
 						cloud.VolumeNameTagKey:   req.GetName(),
 						cloud.AwsEbsDriverTagKey: "true",
@@ -6271,6 +6352,7 @@ func TestControllerModifyVolume(t *testing.T) {
 	testCases := []struct {
 		name     string
 		req      *csi.ControllerModifyVolumeRequest
+		mockFunc func(mockCloud *cloud.MockCloud)
 		expError bool
 	}{
 		{
@@ -6283,6 +6365,19 @@ func TestControllerModifyVolume(t *testing.T) {
 			},
 			expError: true,
 		},
+		{
+			name: "success modifying only TrimOnAttach",
+			req: &csi.ControllerModifyVolumeRequest{
+				VolumeId: "vol-test",
+				MutableParameters: map[string]string{
+					ModificationKeyTrimOnAttach: "enabled",
+				},
+			},
+			mockFunc: func(mockCloud *cloud.MockCloud) {
+				mockCloud.EXPECT().ResizeOrModifyDisk(testutil.AnyContext(), gomock.Eq("vol-test"), gomock.Eq(int64(0)),
+					gomock.Eq(&cloud.ModifyDiskOptions{TrimOnAttach: "enabled"})).Return(int32(1), nil)
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -6292,6 +6387,9 @@ func TestControllerModifyVolume(t *testing.T) {
 			defer mockCtl.Finish()
 
 			mockCloud := cloud.NewMockCloud(mockCtl)
+			if tc.mockFunc != nil {
+				tc.mockFunc(mockCloud)
+			}
 
 			awsDriver := ControllerService{
 				cloud:                 mockCloud,

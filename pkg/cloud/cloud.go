@@ -284,6 +284,7 @@ type DiskOptions struct {
 	SnapshotID               string
 	SourceVolumeID           string
 	VolumeInitializationRate int32
+	TrimOnAttach             string
 }
 
 // ModifyDiskOptions represents parameters to modify an EBS volume.
@@ -293,6 +294,7 @@ type ModifyDiskOptions struct {
 	Throughput                int32
 	IOPSPerGB                 int32
 	AllowIopsIncreaseOnResize bool
+	TrimOnAttach              string
 }
 
 // iopsLimits represents the IOPS limits set by EBS of a volume dependent on the volume type.
@@ -963,6 +965,9 @@ func (c *cloud) createVolumeHelper(ctx context.Context, diskOptions *DiskOptions
 	if diskOptions.VolumeInitializationRate > 0 {
 		input.VolumeInitializationRate = aws.Int32(diskOptions.VolumeInitializationRate)
 	}
+	if diskOptions.TrimOnAttach != "" {
+		input.TrimOnAttach = types.TrimOnAttach(diskOptions.TrimOnAttach)
+	}
 
 	createResponse, err := c.ec2.CreateVolume(ctx, input, func(o *ec2.Options) {
 		o.Retryer = c.rm.createVolumeRetryer
@@ -1103,6 +1108,9 @@ func (c *cloud) ResizeOrModifyDisk(ctx context.Context, volumeID string, newSize
 	}
 	if options.Throughput != 0 {
 		req.Throughput = aws.Int32(options.Throughput)
+	}
+	if options.TrimOnAttach != "" {
+		req.TrimOnAttach = types.TrimOnAttach(options.TrimOnAttach)
 	}
 
 	var sizeToUse int32
@@ -2802,6 +2810,8 @@ func (c *cloud) checkDesiredState(ctx context.Context, volumeID string, desiredS
 		return realSizeGiB, fmt.Errorf("volume %q is still being modified to type %q", volumeID, options.VolumeType)
 	case options.Throughput != 0 && (volume.Throughput == nil || *volume.Throughput != options.Throughput):
 		return realSizeGiB, fmt.Errorf("volume %q is still being modified to throughput %d", volumeID, options.Throughput)
+	case options.TrimOnAttach != "" && !strings.EqualFold(string(volume.TrimOnAttach), options.TrimOnAttach):
+		return realSizeGiB, fmt.Errorf("volume %q is still being modified to TrimOnAttach %q", volumeID, options.TrimOnAttach)
 	}
 
 	return realSizeGiB, nil
@@ -2933,6 +2943,10 @@ func needsVolumeModification(volume types.Volume, newSizeGiB int32, req *ModifyD
 	}
 
 	if req.Throughput != 0 && (volume.Throughput == nil || *volume.Throughput != req.Throughput) {
+		needsModification = true
+	}
+
+	if req.TrimOnAttach != "" && !strings.EqualFold(string(volume.TrimOnAttach), req.TrimOnAttach) {
 		needsModification = true
 	}
 

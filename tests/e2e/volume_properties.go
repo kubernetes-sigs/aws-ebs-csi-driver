@@ -65,6 +65,17 @@ var _ = Describe("[ebs-csi-e2e] [functional] Volume Properties Verification", fu
 		test.Run(cs, ns, ebsDriver)
 	})
 
+	It("should create a gp3 volume with TrimOnAttach enabled", func() {
+		test := testsuites.DynamicallyProvisionedVolumePropertiesTest{
+			CreateVolumeParameters: map[string]string{
+				ebscsidriver.VolumeTypeKey: awscloud.VolumeTypeGP3,
+				testsuites.TrimOnAttach:    "enabled",
+			},
+			ClaimSize: "10Gi",
+		}
+		test.Run(cs, ns, ebsDriver)
+	})
+
 	It("should create an io2 volume with custom IOPS", func() {
 		test := testsuites.DynamicallyProvisionedVolumePropertiesTest{
 			CreateVolumeParameters: map[string]string{

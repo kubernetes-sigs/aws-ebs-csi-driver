@@ -123,6 +123,9 @@ const (
 
 	// BlockAttachUntilInitializedKey will prevent restored volume from being attached until it is fully initialized.
 	BlockAttachUntilInitializedKey = "blockattachuntilinitialized"
+
+	// TrimOnAttachKey represents key for the volume's TrimOnAttach setting.
+	TrimOnAttachKey = "trimonattach"
 )
 
 // constants of keys in snapshot parameters.

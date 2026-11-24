@@ -675,6 +675,16 @@ func TestCheckDesiredState(t *testing.T) {
 			},
 			expErr: errors.New("volume \"vol-001\" is still being modified to throughput 2000"),
 		},
+		{
+			name:           "failure: volume is still being modified to TrimOnAttach",
+			volumeID:       "vol-001",
+			desiredSizeGiB: 5,
+			options: &ModifyDiskOptions{
+				VolumeType:   VolumeTypeGP2,
+				TrimOnAttach: string(types.TrimOnAttachDisabled),
+			},
+			expErr: errors.New("volume \"vol-001\" is still being modified to TrimOnAttach \"disabled\""),
+		},
 	}
 	for _, tc := range testCases {
 		mockCtrl := gomock.NewController(t)
@@ -1874,6 +1884,24 @@ func TestCreateDisk(t *testing.T) {
 			expErr: nil,
 		},
 		{
+			name:       "success: create volume with TrimOnAttach",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes: util.GiBToBytes(1),
+				Tags:          map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				TrimOnAttach:  string(types.TrimOnAttachEnabled),
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      1,
+				AvailabilityZone: defaultZone,
+			},
+			expCreateVolumeInput: &ec2.CreateVolumeInput{
+				TrimOnAttach: types.TrimOnAttachEnabled,
+			},
+			expErr: nil,
+		},
+		{
 			name:       "failure: create volume from snapshot with initialization rate when snapshotID is missing",
 			volumeName: "vol-test-name",
 			diskOptions: &DiskOptions{
@@ -2014,6 +2042,9 @@ func TestCreateDisk(t *testing.T) {
 					func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
 						if input.DryRun != nil && *input.DryRun {
 							return nil, errors.New("Volume iops of 2147483647 is too high; maximum is 16000.")
+						}
+						if input.TrimOnAttach != tc.expCreateVolumeInput.TrimOnAttach {
+							t.Errorf("Expected TrimOnAttach %q, got %q", tc.expCreateVolumeInput.TrimOnAttach, input.TrimOnAttach)
 						}
 						return &ec2.CreateVolumeOutput{
 							VolumeId:   aws.String(tc.diskOptions.Tags[VolumeNameTagKey]),
@@ -3937,6 +3968,33 @@ func TestResizeOrModifyDisk(t *testing.T) {
 			shouldCallDescribe: true,
 		},
 		{
+			name:     "success: modify TrimOnAttach",
+			volumeID: "vol-test",
+			existingVolume: &types.Volume{
+				VolumeId:         aws.String("vol-test"),
+				AvailabilityZone: aws.String(defaultZone),
+				VolumeType:       types.VolumeTypeGp3,
+				Size:             aws.Int32(1),
+			},
+			modifyDiskOptions: &ModifyDiskOptions{
+				TrimOnAttach: string(types.TrimOnAttachEnabled),
+			},
+			modifiedVolume: &ec2.ModifyVolumeOutput{
+				VolumeModification: &types.VolumeModification{
+					VolumeId:          aws.String("vol-test"),
+					TargetSize:        aws.Int32(1),
+					ModificationState: types.VolumeModificationStateCompleted,
+				},
+			},
+			expModifyVolumeInput: &ec2.ModifyVolumeInput{
+				VolumeId:     aws.String("vol-test"),
+				Size:         aws.Int32(1),
+				TrimOnAttach: types.TrimOnAttachEnabled,
+			},
+			reqSizeGiB:         1,
+			shouldCallDescribe: true,
+		},
+		{
 			name:                "fail: volume doesn't exist",
 			volumeID:            "vol-test",
 			existingVolume:      &types.Volume{},
@@ -4061,6 +4119,22 @@ func TestResizeOrModifyDisk(t *testing.T) {
 			},
 			shouldCallDescribe: true,
 		},
+		{
+			name:     "success: does not call ModifyVolume when TrimOnAttach already matches",
+			volumeID: "vol-test",
+			existingVolume: &types.Volume{
+				VolumeId:         aws.String("vol-test"),
+				AvailabilityZone: aws.String(defaultZone),
+				Size:             aws.Int32(1),
+				VolumeType:       types.VolumeTypeGp3,
+				TrimOnAttach:     types.TrimOnAttachEnabled,
+			},
+			modifyDiskOptions: &ModifyDiskOptions{
+				TrimOnAttach: string(types.TrimOnAttachEnabled),
+			},
+			shouldCallDescribe: true,
+			reqSizeGiB:         1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -4092,6 +4166,9 @@ func TestResizeOrModifyDisk(t *testing.T) {
 						}
 						if tc.modifyDiskOptions.VolumeType != "" {
 							newVolume.VolumeType = types.VolumeType(tc.modifyDiskOptions.VolumeType)
+						}
+						if tc.modifyDiskOptions.TrimOnAttach != "" {
+							newVolume.TrimOnAttach = types.TrimOnAttach(tc.modifyDiskOptions.TrimOnAttach)
 						}
 					}
 					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumesInput{})).Return(

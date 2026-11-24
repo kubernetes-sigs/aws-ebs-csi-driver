@@ -131,6 +131,7 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 		iops                     int32
 		throughput               int32
 		volumeInitializationRate int32
+		trimOnAttach             string
 		isEncrypted              *bool
 		kmsKeyID                 string
 		tagsToEvaluate           = make([]string, 0)
@@ -231,6 +232,8 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 			ext4EncryptionSupport = isTrue(value)
 		case BlockAttachUntilInitializedKey:
 			blockAttachUntilInitialized = isTrue(value)
+		case TrimOnAttachKey:
+			trimOnAttach = value
 		default:
 			if strings.HasPrefix(key, TagKeyPrefix) {
 				tagsToEvaluate = append(tagsToEvaluate, value)
@@ -267,6 +270,8 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 			volumeType = value
 		case VolumeTypeKey:
 			volumeType = value
+		case ModificationKeyTrimOnAttach:
+			trimOnAttach = value
 		default:
 			switch {
 			case strings.HasPrefix(key, ModificationAddTag):
@@ -374,6 +379,9 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 
 		if sourceVolume != nil {
 			volumeID = sourceVolume.GetVolumeId()
+			if trimOnAttach != "" {
+				return nil, status.Error(codes.InvalidArgument, "trimOnAttach is not supported when cloning a volume")
+			}
 		}
 	}
 	var sourceTopology *volumeTopology
@@ -413,6 +421,7 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 		SourceVolumeID:           volumeID,
 		MultiAttachEnabled:       multiAttach,
 		VolumeInitializationRate: volumeInitializationRate,
+		TrimOnAttach:             trimOnAttach,
 	}
 
 	disk, err := d.cloud.CreateDisk(ctx, volName, opts)
