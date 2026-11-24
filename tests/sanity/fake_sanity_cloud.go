@@ -174,7 +174,7 @@ func (d *fakeCloud) ListSnapshots(ctx context.Context, sourceVolumeID string, ma
 	}, nil
 }
 
-func (d *fakeCloud) AttachDisk(ctx context.Context, volumeID string, instanceID string) (string, error) {
+func (d *fakeCloud) AttachDisk(ctx context.Context, volumeID string, instanceID string, knownSingleAZ bool) (string, error) {
 	_, diskExists := d.disks[volumeID]
 	if !diskExists || instanceID != d.fakeMetadata.InstanceID {
 		return "", cloud.ErrNotFound

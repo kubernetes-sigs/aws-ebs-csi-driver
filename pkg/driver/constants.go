@@ -35,6 +35,8 @@ const (
 	// VolumeAttributePartition represents key for partition config in VolumeContext
 	// this represents the partition number on a device used to mount.
 	VolumeAttributePartition = "partition"
+	// IsMultiAZKey records whether the driver created a Multi-AZ volume.
+	IsMultiAZKey = "isMultiAz"
 )
 
 // constants of keys in volume parameters.
@@ -126,6 +128,9 @@ const (
 
 	// TrimOnAttachKey represents key for the volume's TrimOnAttach setting.
 	TrimOnAttachKey = "trimonattach"
+
+	// ConfigurationTypeKey is the StorageClass parameter specifying the EBS volume configuration.
+	ConfigurationTypeKey = "configurationtype"
 )
 
 // constants of keys in snapshot parameters.

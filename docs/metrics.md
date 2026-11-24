@@ -48,6 +48,9 @@ The following metrics are currently supported:
 |aws_ebs_csi_ec2_exceeded_iops_seconds_total|Counter|The total time, in seconds, that the EBS volume exceeded the attached Amazon EC2 instance's maximum IOPS performance|
 |aws_ebs_csi_ec2_exceeded_tp_seconds_total|Counter|The total time, in seconds, that the EBS volume exceeded the attached Amazon EC2 instance's maximum throughput performance|
 |aws_ebs_csi_trim_ops_total|Counter|The total number of completed TRIM operations|
+|aws_ebs_csi_volume_health|Gauge|The EBS volume health value: 0 is healthy and 1 is unhealthy. Reported only for Multi-AZ volumes|
+|aws_ebs_csi_volume_failover_readiness|Gauge|The EBS VolumeFailoverReadiness value: 0 is ready and 1 is not ready. Reported only for Multi-AZ volumes|
+|aws_ebs_csi_volume_replication_data_state|Gauge|The EBS VolumeReplicationDataState value: 0 is in sync, 1 is catching up, and 2 is out of sync. Reported only for Multi-AZ volumes|
 |aws_ebs_csi_nvme_collector_scrapes_total|Counter|Total number of NVMe collector scrapes|
 |aws_ebs_csi_nvme_collector_errors_total|Counter|Total number of NVMe collector scrape errors|
 |aws_ebs_csi_volume_queue_length|Gauge|The number of read and write operations waiting to be completed|

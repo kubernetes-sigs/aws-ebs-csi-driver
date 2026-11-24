@@ -72,7 +72,43 @@ Both policies scope permissions by tag to the volumes and snapshots the EBS CSI 
 <code>AmazonEBSCSIDriverPolicyV2</code> scopes permissions to volumes and snapshots tagged with <code>ebs.csi.aws.com/cluster: true</code>, and <code>AmazonEBSCSIDriverEKSClusterScopedPolicy</code> to those tagged with <code>ebs.csi.aws.com/cluster-name: &lt;cluster name&gt;</code>. The driver automatically applies both tags to dynamically provisioned resources (the second one when <code>controller.k8sTagClusterId</code> is set). If you use <a href="https://github.com/kubernetes-sigs/aws-ebs-csi-driver/tree/master/examples/kubernetes/static-provisioning">static provisioning</a> (i.e. importing externally-created EBS volumes or snapshots), you must manually tag those resources with the tag your policy checks for the driver to manage them. For more details, see <a href="https://github.com/kubernetes-sigs/aws-ebs-csi-driver/issues/2918">the announcement</a>.
 </details>
 
-Both policies also exclude permissions for some rarer and potentially dangerous usecases. For these usecases, additional statements are necessary:
+The following features and use cases require additional permissions:
+
+<details>
+<summary>Multi-AZ volumes</summary>
+<br>
+Creating and failing over EBS Multi-AZ volumes requires additional permissions. The AWS managed policies will be updated to add these permiossions in the future, temporarily attach this additional policy to your role to use MAZ volumes.
+
+This example uses the same volume tag condition as <code>AmazonEBSCSIDriverPolicyV2</code>:
+<pre>
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "ec2:GetAwsNetworkPerformanceData",
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ec2:FailoverVolumes",
+      "Resource": "arn:aws:ec2:*:*:volume/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/ebs.csi.aws.com/cluster": "true"
+        }
+      }
+    }
+  ]
+}
+</pre>
+With <code>AmazonEBSCSIDriverEKSClusterScopedPolicy</code>, replace the <code>StringEquals</code> entry with the following to limit failover to the cluster's volumes:
+<pre>
+"StringEquals": {
+  "ec2:ResourceTag/ebs.csi.aws.com/cluster-name": "${aws:PrincipalTag/eks-cluster-name}"
+}
+</pre>
+</details>
 
 <details>
 <summary>Encrypted EBS Volumes via KMS</summary>

@@ -190,7 +190,7 @@ func TestCreateVolume(t *testing.T) {
 				expVol := &csi.Volume{
 					CapacityBytes: stdVolSize,
 					VolumeId:      "vol-test",
-					VolumeContext: map[string]string{},
+					VolumeContext: map[string]string{IsMultiAZKey: "false"},
 					AccessibleTopology: []*csi.Topology{
 						{
 							Segments: expectedSegments,
@@ -697,7 +697,7 @@ func TestCreateVolume(t *testing.T) {
 				expVol := &csi.Volume{
 					CapacityBytes: stdVolSize,
 					VolumeId:      "vol-test",
-					VolumeContext: map[string]string{},
+					VolumeContext: map[string]string{IsMultiAZKey: "false"},
 					AccessibleTopology: []*csi.Topology{
 						{
 							Segments: expectedSegments,
@@ -1221,7 +1221,7 @@ func TestCreateVolume(t *testing.T) {
 				expVol := &csi.Volume{
 					CapacityBytes: stdVolSize,
 					VolumeId:      "test-vol",
-					VolumeContext: map[string]string{},
+					VolumeContext: map[string]string{IsMultiAZKey: "false"},
 				}
 
 				ctx := t.Context()
@@ -1395,7 +1395,7 @@ func TestCreateVolume(t *testing.T) {
 				expVol := &csi.Volume{
 					CapacityBytes: cloud.DefaultVolumeSize,
 					VolumeId:      "vol-test",
-					VolumeContext: map[string]string{},
+					VolumeContext: map[string]string{IsMultiAZKey: "false"},
 				}
 
 				ctx := t.Context()
@@ -1464,7 +1464,7 @@ func TestCreateVolume(t *testing.T) {
 				expVol := &csi.Volume{
 					CapacityBytes: 2147483648, // 1 GiB + 1 byte = 2 GiB
 					VolumeId:      "vol-test",
-					VolumeContext: map[string]string{},
+					VolumeContext: map[string]string{IsMultiAZKey: "false"},
 				}
 
 				ctx := t.Context()
@@ -2402,7 +2402,7 @@ func TestCreateVolume(t *testing.T) {
 				expVol := &csi.Volume{
 					CapacityBytes: stdVolSize,
 					VolumeId:      "vol-test",
-					VolumeContext: map[string]string{},
+					VolumeContext: map[string]string{IsMultiAZKey: "false"},
 					AccessibleTopology: []*csi.Topology{
 						{
 							Segments: expectedSegments,
@@ -6028,7 +6028,35 @@ func TestControllerPublishVolume(t *testing.T) {
 			nodeID:           expInstanceID,
 			volumeCapability: stdVolCap,
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), volumeID, gomock.Eq(nodeID)).Return(expDevicePath, nil)
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), volumeID, gomock.Eq(nodeID), false).Return(expDevicePath, nil)
+			},
+			expResp: &csi.ControllerPublishVolumeResponse{
+				PublishContext: map[string]string{DevicePathKey: expDevicePath},
+			},
+			errorCode: codes.OK,
+		},
+		{
+			name:             "Skip Multi-AZ check for known single-AZ volume",
+			volumeID:         "vol-test",
+			nodeID:           expInstanceID,
+			volumeCapability: stdVolCap,
+			volumeContext:    map[string]string{IsMultiAZKey: "false"},
+			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), volumeID, gomock.Eq(nodeID), true).Return(expDevicePath, nil)
+			},
+			expResp: &csi.ControllerPublishVolumeResponse{
+				PublishContext: map[string]string{DevicePathKey: expDevicePath},
+			},
+			errorCode: codes.OK,
+		},
+		{
+			name:             "Check marked Multi-AZ volume",
+			volumeID:         "vol-test",
+			nodeID:           expInstanceID,
+			volumeCapability: stdVolCap,
+			volumeContext:    map[string]string{IsMultiAZKey: "true"},
+			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), volumeID, gomock.Eq(nodeID), false).Return(expDevicePath, nil)
 			},
 			expResp: &csi.ControllerPublishVolumeResponse{
 				PublishContext: map[string]string{DevicePathKey: expDevicePath},
@@ -6041,9 +6069,19 @@ func TestControllerPublishVolume(t *testing.T) {
 			nodeID:           expInstanceID,
 			volumeCapability: stdVolCap,
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return("", cloud.ErrLimitExceeded)
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return("", cloud.ErrLimitExceeded)
 			},
 			errorCode: codes.ResourceExhausted,
+		},
+		{
+			name:             "InvalidArgument error when the volume cannot attach in the node AZ",
+			volumeID:         "vol-test",
+			nodeID:           expInstanceID,
+			volumeCapability: stdVolCap,
+			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return("", cloud.ErrInvalidArgument)
+			},
+			errorCode: codes.InvalidArgument,
 		},
 		{
 			name:             "AttachDisk when volume is already attached to the node",
@@ -6051,7 +6089,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			nodeID:           expInstanceID,
 			volumeCapability: stdVolCap,
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return(expDevicePath, nil)
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return(expDevicePath, nil)
 			},
 			expResp: &csi.ControllerPublishVolumeResponse{
 				PublishContext: map[string]string{DevicePathKey: expDevicePath},
@@ -6065,7 +6103,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			volumeCapability: stdVolCap,
 			volumeContext:    map[string]string{BlockAttachUntilInitializedKey: trueStr},
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return(expDevicePath, nil)
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return(expDevicePath, nil)
 				mockCloud.EXPECT().IsVolumeInitialized(gomock.Eq(ctx), gomock.Eq(volumeID)).Return(true, nil)
 			},
 			expResp: &csi.ControllerPublishVolumeResponse{
@@ -6080,7 +6118,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			volumeCapability: stdVolCap,
 			volumeContext:    map[string]string{BlockAttachUntilInitializedKey: trueStr},
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return(expDevicePath, nil)
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return(expDevicePath, nil)
 				mockCloud.EXPECT().IsVolumeInitialized(gomock.Eq(ctx), gomock.Eq(volumeID)).Return(false, nil)
 				mockCloud.EXPECT().IsVolumeInitialized(gomock.Eq(ctx), gomock.Eq(volumeID)).Return(true, nil)
 			},
@@ -6096,7 +6134,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			volumeCapability: stdVolCap,
 			volumeContext:    map[string]string{BlockAttachUntilInitializedKey: trueStr},
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return(expDevicePath, nil)
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return(expDevicePath, nil)
 				mockCloud.EXPECT().IsVolumeInitialized(gomock.Eq(ctx), gomock.Eq(volumeID)).Return(false, errors.New("test no volume status for initialization-state"))
 			},
 			expResp: &csi.ControllerPublishVolumeResponse{
@@ -6141,7 +6179,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			nodeID:           expInstanceID,
 			volumeCapability: stdVolCap,
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return("", status.Error(codes.Internal, "test error"))
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return("", status.Error(codes.Internal, "test error"))
 			},
 			errorCode: codes.Internal,
 		},
@@ -6151,7 +6189,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			nodeID:           expInstanceID,
 			volumeCapability: stdVolCap,
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(nodeID)).Return("", status.Error(codes.Internal, "test error"))
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(nodeID), false).Return("", status.Error(codes.Internal, "test error"))
 			},
 			errorCode: codes.Internal,
 		},
@@ -6161,7 +6199,7 @@ func TestControllerPublishVolume(t *testing.T) {
 			nodeID:           expInstanceID,
 			volumeCapability: stdVolCap,
 			mockAttach: func(mockCloud *cloud.MockCloud, ctx context.Context, volumeID string, nodeID string) {
-				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return("", status.Error(codes.Internal, "volume not found"))
+				mockCloud.EXPECT().AttachDisk(gomock.Eq(ctx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return("", status.Error(codes.Internal, "volume not found"))
 			},
 			errorCode: codes.Internal,
 		},
@@ -7097,4 +7135,541 @@ func createControllerService(t *testing.T) (ControllerService, *gomock.Controlle
 		volumeHealthTokens: expiringcache.New[string, string](volumeHealthTokenExpiration),
 	}
 	return awsDriver, mockCtl, mockCloud
+}
+
+func TestCreateVolumeMultiAZ(t *testing.T) {
+	configurationType := types.MultiAzConfigurationTypeMultiAz1
+	stdVolCap := []*csi.VolumeCapability{
+		{
+			AccessType: &csi.VolumeCapability_Mount{
+				Mount: &csi.VolumeCapability_MountVolume{},
+			},
+			AccessMode: &csi.VolumeCapability_AccessMode{
+				Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER,
+			},
+		},
+	}
+	stdVolSize := int64(5 * 1024 * 1024 * 1024)
+	stdCapRange := &csi.CapacityRange{RequiredBytes: stdVolSize}
+
+	threeAZTopology := &csi.TopologyRequirement{
+		Requisite: []*csi.Topology{
+			{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+			{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+			{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1c"}},
+		},
+		Preferred: []*csi.Topology{
+			{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+		},
+	}
+
+	testCases := []struct {
+		name     string
+		testFunc func(t *testing.T)
+	}{
+		{
+			name: "success multi-az-1 with 3 AZ topology",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: string(types.MultiAzConfigurationTypeMultiAz1),
+					},
+					AccessibilityRequirements: threeAZTopology,
+				}
+
+				ctx := t.Context()
+
+				mockDisk := &cloud.Disk{
+					VolumeID:         "vol-multi-az",
+					AvailabilityZone: "us-east-1a",
+					CapacityGiB:      util.BytesToGiB(stdVolSize),
+					StandbyZones:     []cloud.AvailabilityZone{{Name: "us-east-1b"}},
+				}
+
+				mockCtl := gomock.NewController(t)
+				defer mockCtl.Finish()
+
+				mockCloud := cloud.NewMockCloud(mockCtl)
+				expectedOptions := &cloud.DiskOptions{
+					CapacityBytes:     stdVolSize,
+					AvailabilityZone:  "us-east-1a",
+					ConfigurationType: &configurationType,
+					TopologyZones: []cloud.AvailabilityZone{
+						{Name: "us-east-1a"},
+						{Name: "us-east-1b"},
+						{Name: "us-east-1c"},
+					},
+					Tags: map[string]string{
+						cloud.VolumeNameTagKey:   req.GetName(),
+						cloud.AwsEbsDriverTagKey: "true",
+					},
+				}
+				mockCloud.EXPECT().CreateDisk(gomock.Eq(ctx), gomock.Eq(req.GetName()), gomock.Eq(expectedOptions)).Return(mockDisk, nil)
+
+				awsDriver := ControllerService{
+					cloud:    mockCloud,
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				resp, err := awsDriver.CreateVolume(ctx, req)
+				require.NoError(t, err)
+				require.NotNil(t, resp)
+
+				vol := resp.GetVolume()
+				require.NotNil(t, vol)
+				assert.Equal(t, "true", vol.GetVolumeContext()[IsMultiAZKey])
+				assert.Len(t, vol.GetAccessibleTopology(), 2)
+				assert.Equal(t, "us-east-1a", vol.GetAccessibleTopology()[0].GetSegments()[WellKnownZoneTopologyKey])
+				assert.Equal(t, "us-east-1b", vol.GetAccessibleTopology()[1].GetSegments()[WellKnownZoneTopologyKey])
+			},
+		},
+		{
+			name: "success multi-az snapshot restore",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: string(types.MultiAzConfigurationTypeMultiAz1),
+					},
+					VolumeContentSource: &csi.VolumeContentSource{
+						Type: &csi.VolumeContentSource_Snapshot{
+							Snapshot: &csi.VolumeContentSource_SnapshotSource{
+								SnapshotId: "snapshot-id",
+							},
+						},
+					},
+					AccessibilityRequirements: threeAZTopology,
+				}
+
+				ctx := t.Context()
+				mockDisk := &cloud.Disk{
+					VolumeID:         "vol-multi-az",
+					AvailabilityZone: "us-east-1a",
+					CapacityGiB:      util.BytesToGiB(stdVolSize),
+					SnapshotID:       "snapshot-id",
+					StandbyZones:     []cloud.AvailabilityZone{{Name: "us-east-1b"}},
+				}
+
+				mockCtl := gomock.NewController(t)
+				mockCloud := cloud.NewMockCloud(mockCtl)
+				expectedOptions := &cloud.DiskOptions{
+					CapacityBytes:     stdVolSize,
+					AvailabilityZone:  "us-east-1a",
+					ConfigurationType: &configurationType,
+					SnapshotID:        "snapshot-id",
+					TopologyZones: []cloud.AvailabilityZone{
+						{Name: "us-east-1a"},
+						{Name: "us-east-1b"},
+						{Name: "us-east-1c"},
+					},
+					Tags: map[string]string{
+						cloud.VolumeNameTagKey:   req.GetName(),
+						cloud.AwsEbsDriverTagKey: "true",
+					},
+				}
+				mockCloud.EXPECT().CreateDisk(gomock.Eq(ctx), gomock.Eq(req.GetName()), gomock.Eq(expectedOptions)).Return(mockDisk, nil)
+
+				awsDriver := ControllerService{
+					cloud:    mockCloud,
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				resp, err := awsDriver.CreateVolume(ctx, req)
+				require.NoError(t, err)
+				require.NotNil(t, resp)
+				assert.Equal(t, "snapshot-id", resp.GetVolume().GetContentSource().GetSnapshot().GetSnapshotId())
+				require.Len(t, resp.GetVolume().GetAccessibleTopology(), 2)
+				assert.Equal(t, "us-east-1a", resp.GetVolume().GetAccessibleTopology()[0].GetSegments()[WellKnownZoneTopologyKey])
+				assert.Equal(t, "us-east-1b", resp.GetVolume().GetAccessibleTopology()[1].GetSegments()[WellKnownZoneTopologyKey])
+			},
+		},
+		{
+			name: "failure multi-az clone",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: string(types.MultiAzConfigurationTypeMultiAz1),
+					},
+					VolumeContentSource: &csi.VolumeContentSource{
+						Type: &csi.VolumeContentSource_Volume{
+							Volume: &csi.VolumeContentSource_VolumeSource{
+								VolumeId: "vol-source",
+							},
+						},
+					},
+					AccessibilityRequirements: threeAZTopology,
+				}
+
+				awsDriver := ControllerService{
+					cloud:    cloud.NewMockCloud(gomock.NewController(t)),
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				_, err := awsDriver.CreateVolume(t.Context(), req)
+				require.Error(t, err)
+				assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			},
+		},
+		{
+			name: "failure insufficient standby topology",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: string(types.MultiAzConfigurationTypeMultiAz1),
+					},
+					AccessibilityRequirements: &csi.TopologyRequirement{
+						Requisite: []*csi.Topology{
+							{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+						},
+					},
+				}
+
+				mockCloud := cloud.NewMockCloud(gomock.NewController(t))
+				mockCloud.EXPECT().CreateDisk(testutil.AnyContext(), req.GetName(), testutil.OfType(&cloud.DiskOptions{})).Return(nil, cloud.ErrNotEnoughStandbyZones)
+				awsDriver := ControllerService{
+					cloud:    mockCloud,
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				_, err := awsDriver.CreateVolume(t.Context(), req)
+				require.Error(t, err)
+				assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+			},
+		},
+		{
+			name: "failure latency lookup",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: string(types.MultiAzConfigurationTypeMultiAz1),
+					},
+					AccessibilityRequirements: threeAZTopology,
+				}
+
+				mockCtl := gomock.NewController(t)
+				mockCloud := cloud.NewMockCloud(mockCtl)
+				mockCloud.EXPECT().CreateDisk(testutil.AnyContext(), req.GetName(), testutil.OfType(&cloud.DiskOptions{})).Return(nil, cloud.ErrStandbyZoneSelection)
+
+				awsDriver := ControllerService{
+					cloud:    mockCloud,
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				_, err := awsDriver.CreateVolume(t.Context(), req)
+				require.Error(t, err)
+				assert.Equal(t, codes.Internal, status.Code(err))
+			},
+		},
+		{
+			name: "success multi-az-1 with AZ IDs",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: string(types.MultiAzConfigurationTypeMultiAz1),
+					},
+					AccessibilityRequirements: &csi.TopologyRequirement{
+						Requisite: []*csi.Topology{
+							{Segments: map[string]string{ZoneIDTopologyKey: "use1-az4"}},
+							{Segments: map[string]string{ZoneIDTopologyKey: "use1-az6"}},
+						},
+						Preferred: []*csi.Topology{
+							{Segments: map[string]string{ZoneIDTopologyKey: "use1-az4"}},
+						},
+					},
+				}
+
+				ctx := t.Context()
+				mockDisk := &cloud.Disk{
+					VolumeID:           "vol-multi-az",
+					AvailabilityZone:   "us-east-1c",
+					AvailabilityZoneID: "use1-az4",
+					CapacityGiB:        util.BytesToGiB(stdVolSize),
+					StandbyZones:       []cloud.AvailabilityZone{{Name: "us-east-1d"}},
+				}
+
+				mockCtl := gomock.NewController(t)
+				defer mockCtl.Finish()
+				mockCloud := cloud.NewMockCloud(mockCtl)
+				expectedOptions := &cloud.DiskOptions{
+					CapacityBytes:      stdVolSize,
+					AvailabilityZoneID: "use1-az4",
+					ConfigurationType:  &configurationType,
+					TopologyZones: []cloud.AvailabilityZone{
+						{ID: "use1-az4"},
+						{ID: "use1-az6"},
+					},
+					Tags: map[string]string{
+						cloud.VolumeNameTagKey:   req.GetName(),
+						cloud.AwsEbsDriverTagKey: "true",
+					},
+				}
+				mockCloud.EXPECT().CreateDisk(gomock.Eq(ctx), gomock.Eq(req.GetName()), gomock.Eq(expectedOptions)).Return(mockDisk, nil)
+
+				awsDriver := ControllerService{
+					cloud:    mockCloud,
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				resp, err := awsDriver.CreateVolume(ctx, req)
+				require.NoError(t, err)
+				require.NotNil(t, resp)
+				require.Len(t, resp.GetVolume().GetAccessibleTopology(), 2)
+				assert.Equal(t, "us-east-1c", resp.GetVolume().GetAccessibleTopology()[0].GetSegments()[WellKnownZoneTopologyKey])
+				assert.Equal(t, "us-east-1d", resp.GetVolume().GetAccessibleTopology()[1].GetSegments()[WellKnownZoneTopologyKey])
+			},
+		},
+		{
+			name: "failure invalid configuration type",
+			testFunc: func(t *testing.T) {
+				t.Helper()
+				req := &csi.CreateVolumeRequest{
+					Name:               "multi-az-vol",
+					CapacityRange:      stdCapRange,
+					VolumeCapabilities: stdVolCap,
+					Parameters: map[string]string{
+						ConfigurationTypeKey: "invalid",
+					},
+				}
+
+				awsDriver := ControllerService{
+					cloud:    cloud.NewMockCloud(gomock.NewController(t)),
+					inFlight: internal.NewInFlight(),
+					options:  &Options{},
+				}
+
+				_, err := awsDriver.CreateVolume(t.Context(), req)
+				require.EqualError(t, err, "rpc error: code = InvalidArgument desc = The only supported configurationType is multi-az-1")
+				assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, tc.testFunc)
+	}
+}
+
+func TestCreateVolumeMultiAZTopology(t *testing.T) {
+	const capacityGiB = 5
+	configurationType := types.MultiAzConfigurationTypeMultiAz1
+	testCases := []struct {
+		name        string
+		requirement *csi.TopologyRequirement
+		primary     volumeTopology
+		zones       []cloud.AvailabilityZone
+		errCode     codes.Code
+	}{
+		{
+			name: "preserve preferred order and remove duplicate candidates",
+			requirement: &csi.TopologyRequirement{
+				Preferred: []*csi.Topology{
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+				},
+				Requisite: []*csi.Topology{
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1c"}},
+				},
+			},
+			primary: volumeTopology{zone: "us-east-1b"},
+			zones: []cloud.AvailabilityZone{
+				{Name: "us-east-1b"},
+				{Name: "us-east-1a"},
+				{Name: "us-east-1c"},
+			},
+		},
+		{
+			name: "do not combine AZ and AZ ID from different topologies",
+			requirement: &csi.TopologyRequirement{
+				Preferred: []*csi.Topology{
+					{Segments: map[string]string{ZoneIDTopologyKey: "use1-az4"}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+				},
+				Requisite: []*csi.Topology{
+					{Segments: map[string]string{ZoneIDTopologyKey: "use1-az4"}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+				},
+			},
+			primary: volumeTopology{zoneID: "use1-az4"},
+			zones: []cloud.AvailabilityZone{
+				{ID: "use1-az4"},
+				{Name: "us-east-1b"},
+			},
+		},
+		{
+			name: "keep AZ and AZ ID from the same topology",
+			requirement: &csi.TopologyRequirement{
+				Requisite: []*csi.Topology{
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "us-east-1a",
+						ZoneIDTopologyKey:        "use1-az4",
+					}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+				},
+			},
+			primary: volumeTopology{zone: "us-east-1a", zoneID: "use1-az4"},
+			zones: []cloud.AvailabilityZone{
+				{Name: "us-east-1a", ID: "use1-az4"},
+				{Name: "us-east-1b"},
+			},
+		},
+		{
+			name: "do not use an outpost from a different topology",
+			requirement: &csi.TopologyRequirement{
+				Requisite: []*csi.Topology{
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "us-east-1b",
+						AwsPartitionKey:          "aws",
+						AwsRegionKey:             "us-east-1",
+						AwsAccountIDKey:          "123456789012",
+						AwsOutpostIDKey:          "op-12345678901234567",
+					}},
+				},
+			},
+			primary: volumeTopology{zone: "us-east-1a"},
+			zones: []cloud.AvailabilityZone{
+				{Name: "us-east-1a"},
+				{Name: "us-east-1b"},
+			},
+		},
+		{
+			name: "use the well-known key for primary and standby candidates",
+			requirement: &csi.TopologyRequirement{
+				Requisite: []*csi.Topology{
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "us-east-1a",
+						ZoneTopologyKey:          "us-east-1c",
+					}},
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "us-east-1b",
+						ZoneTopologyKey:          "us-east-1c",
+					}},
+				},
+			},
+			primary: volumeTopology{zone: "us-east-1a"},
+			zones: []cloud.AvailabilityZone{
+				{Name: "us-east-1a"},
+				{Name: "us-east-1b"},
+			},
+		},
+		{
+			name: "ignore invalid topologies for primary and standby candidates",
+			requirement: &csi.TopologyRequirement{
+				Preferred: []*csi.Topology{
+					nil,
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "",
+						ZoneTopologyKey:          "us-east-1c",
+					}},
+				},
+				Requisite: []*csi.Topology{
+					nil,
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "",
+						ZoneTopologyKey:          "us-east-1c",
+					}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1a"}},
+					{Segments: map[string]string{WellKnownZoneTopologyKey: "us-east-1b"}},
+				},
+			},
+			primary: volumeTopology{zone: "us-east-1a"},
+			zones: []cloud.AvailabilityZone{
+				{Name: "us-east-1a"},
+				{Name: "us-east-1b"},
+			},
+		},
+		{
+			name: "reject requisite topologies without a usable AZ",
+			requirement: &csi.TopologyRequirement{
+				Requisite: []*csi.Topology{
+					{Segments: map[string]string{
+						WellKnownZoneTopologyKey: "",
+						ZoneTopologyKey:          "us-east-1a",
+					}},
+				},
+			},
+			errCode: codes.ResourceExhausted,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &csi.CreateVolumeRequest{
+				Name: "multi-az-topology",
+				VolumeCapabilities: []*csi.VolumeCapability{{
+					AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+					AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
+				}},
+				CapacityRange:             &csi.CapacityRange{RequiredBytes: util.GiBToBytes(capacityGiB)},
+				Parameters:                map[string]string{ConfigurationTypeKey: string(configurationType)},
+				AccessibilityRequirements: tc.requirement,
+			}
+			mockCloud := cloud.NewMockCloud(gomock.NewController(t))
+			if tc.errCode == codes.OK {
+				opts := &cloud.DiskOptions{
+					CapacityBytes:      util.GiBToBytes(capacityGiB),
+					AvailabilityZone:   tc.primary.zone,
+					AvailabilityZoneID: tc.primary.zoneID,
+					OutpostArn:         tc.primary.outpostArn,
+					ConfigurationType:  &configurationType,
+					TopologyZones:      tc.zones,
+					Tags: map[string]string{
+						cloud.VolumeNameTagKey:   req.GetName(),
+						cloud.AwsEbsDriverTagKey: "true",
+					},
+				}
+				mockCloud.EXPECT().CreateDisk(testutil.AnyContext(), req.GetName(), gomock.Eq(opts)).Return(&cloud.Disk{
+					VolumeID:         "vol-multi-az",
+					CapacityGiB:      capacityGiB,
+					AvailabilityZone: "us-east-1a",
+					StandbyZones:     []cloud.AvailabilityZone{{Name: "us-east-1b"}},
+				}, nil)
+			}
+			controller := ControllerService{
+				cloud:    mockCloud,
+				inFlight: internal.NewInFlight(),
+				options:  &Options{},
+			}
+			response, err := controller.CreateVolume(t.Context(), req)
+			if tc.errCode != codes.OK {
+				require.Error(t, err)
+				assert.Equal(t, tc.errCode, status.Code(err))
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, response.GetVolume().GetAccessibleTopology(), 2)
+			assert.Equal(t, "true", response.GetVolume().GetVolumeContext()[IsMultiAZKey])
+		})
+	}
 }

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"reflect"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ import (
 	smtypes "github.com/aws/aws-sdk-go-v2/service/sagemaker/types"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/ptr"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/golang/mock/gomock"
 	"github.com/kubernetes-sigs/aws-ebs-csi-driver/pkg/batcher"
 	dm "github.com/kubernetes-sigs/aws-ebs-csi-driver/pkg/cloud/devicemanager"
@@ -3027,7 +3029,7 @@ func TestAttachDisk(t *testing.T) {
 
 			tc.mockFunc(mockEC2, ctx, tc.volumeID, tc.nodeID, tc.nodeID2, tc.path, deviceManager)
 
-			devicePath, err := c.AttachDisk(ctx, tc.volumeID, tc.nodeID)
+			devicePath, err := c.AttachDisk(ctx, tc.volumeID, tc.nodeID, true)
 
 			if tc.expErr != nil {
 				require.Error(t, err)
@@ -3038,7 +3040,7 @@ func TestAttachDisk(t *testing.T) {
 			}
 
 			if tc.nodeID2 != "" {
-				devicePath, err := c.AttachDisk(ctx, tc.volumeID, tc.nodeID2)
+				devicePath, err := c.AttachDisk(ctx, tc.volumeID, tc.nodeID2, true)
 				require.NoError(t, err)
 				assert.Equal(t, tc.path, devicePath)
 			}
@@ -3048,12 +3050,13 @@ func TestAttachDisk(t *testing.T) {
 	}
 
 	hyperPodTestCases := []struct {
-		name       string
-		volumeID   string
-		nodeID     string
-		setupMocks func(*MockEC2API, *MockSageMakerAPI, string, string)
-		expDevice  string
-		expErr     error
+		name          string
+		volumeID      string
+		nodeID        string
+		knownSingleAZ bool
+		setupMocks    func(*MockEC2API, *MockSageMakerAPI, string, string)
+		expDevice     string
+		expErr        error
 	}{
 		{
 			name:     "success: HyperPod AttachVolume normal",
@@ -3086,9 +3089,10 @@ func TestAttachDisk(t *testing.T) {
 			expErr:    nil,
 		},
 		{
-			name:     "fail: HyperPod attachment limit exceeded",
-			volumeID: "vol-test",
-			nodeID:   "hyperpod-cluster1-i-1234567890",
+			name:          "fail: HyperPod attachment limit exceeded",
+			volumeID:      "vol-test",
+			nodeID:        "hyperpod-cluster1-i-1234567890",
+			knownSingleAZ: true,
 			setupMocks: func(mockEC2 *MockEC2API, mockSM *MockSageMakerAPI, volumeID, nodeID string) {
 				// Setup SageMaker mock to return error
 				instanceID := getInstanceIDFromHyperPodNode(nodeID)
@@ -3107,9 +3111,10 @@ func TestAttachDisk(t *testing.T) {
 			expErr: errors.New("limit exceeded: api error ValidationException: HyperPod - Ec2ErrCode: AttachmentLimitExceeded : Ec2ErrMsg: Volume attachment limit exceeded"),
 		},
 		{
-			name:     "fail: HyperPod attachment generic error",
-			volumeID: "vol-test",
-			nodeID:   "hyperpod-cluster1-i-1234567890",
+			name:          "fail: HyperPod attachment generic error",
+			volumeID:      "vol-test",
+			nodeID:        "hyperpod-cluster1-i-1234567890",
+			knownSingleAZ: true,
 			setupMocks: func(mockEC2 *MockEC2API, mockSM *MockSageMakerAPI, volumeID, nodeID string) {
 				// Setup SageMaker mock to return error
 				instanceID := getInstanceIDFromHyperPodNode(nodeID)
@@ -3149,7 +3154,7 @@ func TestAttachDisk(t *testing.T) {
 			tc.setupMocks(mockEC2, mockSM, tc.volumeID, tc.nodeID)
 
 			ctx := t.Context()
-			devicePath, err := c.AttachDisk(ctx, tc.volumeID, tc.nodeID)
+			devicePath, err := c.AttachDisk(ctx, tc.volumeID, tc.nodeID, tc.knownSingleAZ)
 
 			// Verify results
 			if tc.expErr != nil {
@@ -3163,6 +3168,135 @@ func TestAttachDisk(t *testing.T) {
 			mockCtrl.Finish()
 		})
 	}
+}
+
+func TestAttachDiskRejectsMultiAZHyperPod(t *testing.T) {
+	const volumeID = "vol-test"
+	const nodeID = "hyperpod-cluster1-i-1234567890"
+
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(volumeID))).Return(&ec2.DescribeVolumesOutput{
+		Volumes: []types.Volume{
+			{
+				VolumeId: aws.String(volumeID),
+				MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+					ConfigurationType: types.MultiAzConfigurationTypeMultiAz1,
+				},
+			},
+		},
+	}, nil)
+
+	c := newCloud(mockEC2)
+	_, err := c.AttachDisk(t.Context(), volumeID, nodeID, false)
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	assert.Contains(t, err.Error(), "Multi-AZ volumes cannot attach to HyperPod nodes")
+}
+
+func TestAttachDiskFailsOverMultiAZVolume(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	mockEC2 := NewMockEC2API(mockCtrl)
+	c, ok := newCloud(mockEC2).(*cloud)
+	require.True(t, ok)
+
+	volume := func(activeZone string, attachments []types.VolumeAttachment) *ec2.DescribeVolumesOutput {
+		return &ec2.DescribeVolumesOutput{
+			Volumes: []types.Volume{
+				{
+					VolumeId:         aws.String(defaultVolumeID),
+					AvailabilityZone: aws.String(activeZone),
+					Attachments:      attachments,
+					MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+						ConfigurationType: types.MultiAzConfigurationTypeMultiAz1,
+						StandbyAvailabilityZones: []types.StandbyVolumeAvailabilityZone{
+							{AvailabilityZone: aws.String("us-east-1b")},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	gomock.InOrder(
+		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(&ec2.DescribeInstancesOutput{
+			Reservations: []types.Reservation{
+				{
+					Instances: []types.Instance{
+						{
+							InstanceId: aws.String(defaultNodeID),
+							Placement:  &types.Placement{AvailabilityZone: aws.String("us-east-1b")},
+						},
+					},
+				},
+			},
+		}, nil),
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(volume("us-east-1a", nil), nil),
+		mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+			VolumeId:                     aws.String(defaultVolumeID),
+			SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+		}), testutil.EC2Options()).Return(&ec2.FailoverVolumesOutput{}, nil),
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(volume("us-east-1b", nil), nil),
+		mockEC2.EXPECT().DescribeInstanceTypes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeInstanceTypesInput{})).Return(&ec2.DescribeInstanceTypesOutput{
+			InstanceTypes: []types.InstanceTypeInfo{{EbsInfo: &types.EbsInfo{}}},
+		}, nil),
+		mockEC2.EXPECT().AttachVolume(testutil.AnyContext(), gomock.Eq(createAttachRequest(defaultVolumeID, defaultNodeID, defaultPath)), testutil.EC2Options()).Return(&ec2.AttachVolumeOutput{
+			Device:     aws.String(defaultPath),
+			InstanceId: aws.String(defaultNodeID),
+			VolumeId:   aws.String(defaultVolumeID),
+			State:      types.VolumeAttachmentStateAttaching,
+		}, nil),
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(volume("us-east-1b", []types.VolumeAttachment{
+			{
+				Device:     aws.String(defaultPath),
+				InstanceId: aws.String(defaultNodeID),
+				State:      types.VolumeAttachmentStateAttached,
+			},
+		}), nil),
+	)
+
+	devicePath, err := c.AttachDisk(t.Context(), defaultVolumeID, defaultNodeID, false)
+	require.NoError(t, err)
+	assert.Equal(t, defaultPath, devicePath)
+}
+
+func TestAttachDiskMultiAZCheckVolumeNotFound(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	mockEC2 := NewMockEC2API(mockCtrl)
+	c := newCloud(mockEC2)
+
+	gomock.InOrder(
+		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(newDescribeInstancesOutput(defaultNodeID), nil),
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(nil, &smithy.GenericAPIError{
+			Code:    "InvalidVolume.NotFound",
+			Message: "volume not found",
+		}),
+	)
+
+	_, err := c.AttachDisk(t.Context(), defaultVolumeID, defaultNodeID, false)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestAttachDiskProbesVolumeWithoutMultiAZMarker(t *testing.T) {
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	c := newCloud(mockEC2)
+
+	gomock.InOrder(
+		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(newDescribeInstancesOutput(defaultNodeID), nil),
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(&ec2.DescribeVolumesOutput{
+			Volumes: []types.Volume{{VolumeId: aws.String(defaultVolumeID)}},
+		}, nil),
+		mockEC2.EXPECT().DescribeInstanceTypes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeInstanceTypesInput{})).Return(&ec2.DescribeInstanceTypesOutput{
+			InstanceTypes: []types.InstanceTypeInfo{{EbsInfo: &types.EbsInfo{}}},
+		}, nil),
+		mockEC2.EXPECT().AttachVolume(testutil.AnyContext(), gomock.Eq(createAttachRequest(defaultVolumeID, defaultNodeID, defaultPath)), testutil.EC2Options()).Return(&ec2.AttachVolumeOutput{}, nil),
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(
+			createDescribeVolumesOutput([]*string{aws.String(defaultVolumeID)}, defaultNodeID, defaultPath, string(types.VolumeAttachmentStateAttached)),
+			nil,
+		),
+	)
+
+	devicePath, err := c.AttachDisk(t.Context(), defaultVolumeID, defaultNodeID, false)
+	require.NoError(t, err)
+	assert.Equal(t, defaultPath, devicePath)
 }
 
 func TestDetachDisk(t *testing.T) {
@@ -4515,6 +4649,71 @@ func TestResizeOrModifyDisk(t *testing.T) {
 			mockCtrl.Finish()
 		})
 	}
+}
+
+func TestResizeOrModifyDiskMultiAZIOPSProbe(t *testing.T) {
+	const volumeID = "vol-test"
+
+	volume := types.Volume{
+		VolumeId:           aws.String(volumeID),
+		Size:               aws.Int32(10),
+		AvailabilityZone:   aws.String("us-east-1c"),
+		AvailabilityZoneId: aws.String("use1-az4"),
+		VolumeType:         types.VolumeTypeGp3,
+		Iops:               aws.Int32(3000),
+		MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+			ConfigurationType: types.MultiAzConfigurationTypeMultiAz1,
+			StandbyAvailabilityZones: []types.StandbyVolumeAvailabilityZone{
+				{
+					AvailabilityZone:   aws.String("us-east-1d"),
+					AvailabilityZoneId: aws.String("use1-az6"),
+				},
+			},
+		},
+	}
+	modifiedVolume := volume
+	modifiedVolume.Iops = aws.Int32(4000)
+
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	describeCalls := 0
+	mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumesInput{})).DoAndReturn(
+		func(context.Context, *ec2.DescribeVolumesInput, ...func(*ec2.Options)) (*ec2.DescribeVolumesOutput, error) {
+			describeCalls++
+			if describeCalls == 1 {
+				return &ec2.DescribeVolumesOutput{Volumes: []types.Volume{volume}}, nil
+			}
+			return &ec2.DescribeVolumesOutput{Volumes: []types.Volume{modifiedVolume}}, nil
+		},
+	).Times(2)
+	mockEC2.EXPECT().DescribeVolumesModifications(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumesModificationsInput{}), testutil.EC2Options()).Return(
+		&ec2.DescribeVolumesModificationsOutput{},
+		nil,
+	).Times(2)
+	mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
+		func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
+			require.NotNil(t, input.MultiAvailabilityZoneConfiguration)
+			assert.Equal(t, types.MultiAzConfigurationTypeMultiAz1, input.MultiAvailabilityZoneConfiguration.ConfigurationType)
+			require.Len(t, input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones, 1)
+			assert.Equal(t, "us-east-1d", aws.ToString(input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[0].AvailabilityZone))
+			assert.Nil(t, input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[0].AvailabilityZoneId)
+			return nil, &smithy.GenericAPIError{Code: "DryRunOperation"}
+		},
+	)
+	mockEC2.EXPECT().ModifyVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.ModifyVolumeInput{}), testutil.EC2Options()).Return(
+		&ec2.ModifyVolumeOutput{
+			VolumeModification: &types.VolumeModification{
+				VolumeId:          aws.String(volumeID),
+				TargetIops:        aws.Int32(4000),
+				ModificationState: types.VolumeModificationStateCompleted,
+			},
+		},
+		nil,
+	)
+
+	c := newCloud(mockEC2)
+	size, err := c.ResizeOrModifyDisk(t.Context(), volumeID, util.GiBToBytes(10), &ModifyDiskOptions{IOPS: 4000})
+	require.NoError(t, err)
+	assert.Equal(t, int32(10), size)
 }
 
 func TestModifyTags(t *testing.T) {
@@ -6272,6 +6471,37 @@ func TestGetVolumeLimits(t *testing.T) {
 	}
 }
 
+func TestGetVolumeLimitsMultiAZ(t *testing.T) {
+	configurationType := types.MultiAzConfigurationTypeMultiAz1
+	params := getVolumeLimitsParams{
+		availabilityZone:  "us-west-2a",
+		configurationType: &configurationType,
+		standbyZones:      []AvailabilityZone{{Name: "us-west-2b"}},
+	}
+
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
+		func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
+			require.NotNil(t, input.MultiAvailabilityZoneConfiguration)
+			assert.Equal(t, configurationType, input.MultiAvailabilityZoneConfiguration.ConfigurationType)
+			require.Len(t, input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones, 1)
+			assert.Equal(t, "us-west-2b", aws.ToString(input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[0].AvailabilityZone))
+			return nil, errors.New("Volume iops of 2147483647 is too high; maximum is 16000.")
+		},
+	)
+
+	c := &cloud{
+		region:           "us-west-2",
+		ec2:              mockEC2,
+		latestIOPSLimits: expiringcache.New[string, iopsLimits](iopsLimitCacheForgetDelay),
+	}
+	limits := c.getVolumeLimits(t.Context(), VolumeTypeGP3, params)
+
+	assert.Equal(t, int32(16000), limits.maxIops)
+	_, ok := c.latestIOPSLimits.Get(getVolumeLimitsCacheKey(VolumeTypeGP3, params))
+	assert.True(t, ok)
+}
+
 func confirmInitializationCacheUpdated(tb testing.TB, cache expiringcache.ExpiringCache[string, volumeInitialization], volID string, dvsOutput types.VolumeStatusItem) {
 	tb.Helper()
 
@@ -6312,7 +6542,13 @@ func testVolumeWaitParameters() volumeWaitParameters {
 		creationInitialDelay: 0,
 		creationBackoff:      testBackoff,
 		attachmentBackoff:    testBackoff,
-		modificationBackoff:  testBackoff,
+		failoverBackoff:      testBackoff,
+		failoverIncorrectStateBackoff: wait.Backoff{
+			Duration: 100 * time.Millisecond,
+			Factor:   1,
+			Steps:    2,
+		},
+		modificationBackoff: testBackoff,
 	}
 }
 
@@ -6329,6 +6565,7 @@ func newCloud(mockEC2 util.EC2API) Cloud {
 		volumeInitializations: expiringcache.New[string, volumeInitialization](cacheForgetDelay),
 		latestIOPSLimits:      expiringcache.New[string, iopsLimits](iopsLimitCacheForgetDelay),
 		cardCountCache:        expiringcache.New[string, int](cacheForgetDelay),
+		selectedStandbyZones:  expiringcache.New[string, []AvailabilityZone](standbyZoneCacheForgetDelay),
 	}
 	return c
 }
@@ -6875,6 +7112,1029 @@ func TestLockSnapshot(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestCreateDiskMultiAZ(t *testing.T) {
+	t.Parallel()
+	configurationType := types.MultiAzConfigurationTypeMultiAz1
+	testCases := []struct {
+		name              string
+		volumeName        string
+		diskOptions       *DiskOptions
+		expDisk           *Disk
+		createZones       []AvailabilityZone
+		describedPrimary  AvailabilityZone
+		describedStandbys []AvailabilityZone
+	}{
+		{
+			name:       "success: creates volume with MAZ configuration",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:     util.GiBToBytes(1),
+				Tags:              map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				AvailabilityZone:  "us-east-1a",
+				ConfigurationType: &configurationType,
+				TopologyZones: []AvailabilityZone{
+					{Name: "us-east-1a"},
+					{Name: "us-east-1b"},
+				},
+			},
+			expDisk: &Disk{
+				VolumeID:         "vol-test",
+				CapacityGiB:      1,
+				AvailabilityZone: "us-east-1a",
+				StandbyZones:     []AvailabilityZone{{Name: "us-east-1b"}},
+			},
+		},
+		{
+			name:       "success: supports AZ IDs",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:      util.GiBToBytes(1),
+				Tags:               map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				AvailabilityZoneID: "use1-az4",
+				ConfigurationType:  &configurationType,
+				TopologyZones: []AvailabilityZone{
+					{ID: "use1-az4"},
+					{ID: "use1-az6"},
+				},
+			},
+			expDisk: &Disk{
+				VolumeID:           "vol-test",
+				CapacityGiB:        1,
+				AvailabilityZone:   "us-east-1c",
+				AvailabilityZoneID: "use1-az4",
+				StandbyZones:       []AvailabilityZone{{Name: "us-east-1d"}},
+			},
+			createZones:      []AvailabilityZone{{ID: "use1-az6"}},
+			describedPrimary: AvailabilityZone{Name: "us-east-1c", ID: "use1-az4"},
+			describedStandbys: []AvailabilityZone{
+				{Name: "us-east-1d", ID: "use1-az6"},
+			},
+		},
+		{
+			name:       "success: returns the current active zone",
+			volumeName: "vol-test-name",
+			diskOptions: &DiskOptions{
+				CapacityBytes:     util.GiBToBytes(1),
+				Tags:              map[string]string{VolumeNameTagKey: "vol-test", AwsEbsDriverTagKey: "true"},
+				AvailabilityZone:  "us-east-1a",
+				ConfigurationType: &configurationType,
+				TopologyZones: []AvailabilityZone{
+					{Name: "us-east-1a"},
+					{Name: "us-east-1b"},
+				},
+			},
+			expDisk: &Disk{
+				VolumeID:           "vol-test",
+				CapacityGiB:        1,
+				AvailabilityZone:   "us-east-1b",
+				AvailabilityZoneID: "use1-az2",
+				StandbyZones:       []AvailabilityZone{{Name: "us-east-1a"}},
+			},
+			createZones:      []AvailabilityZone{{Name: "us-east-1b"}},
+			describedPrimary: AvailabilityZone{Name: "us-east-1b", ID: "use1-az2"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mockCtrl := gomock.NewController(t)
+			mockEC2 := NewMockEC2API(mockCtrl)
+			c, ok := newCloud(mockEC2).(*cloud)
+			require.True(t, ok)
+			ctx := t.Context()
+			createZones := tc.createZones
+			if createZones == nil {
+				createZones = tc.expDisk.StandbyZones
+			}
+
+			mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
+				func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
+					if input.DryRun != nil && *input.DryRun {
+						return nil, errors.New("Volume iops of 2147483647 is too high; maximum is 16000.")
+					}
+					assert.Equal(t, tc.diskOptions.AvailabilityZone, aws.ToString(input.AvailabilityZone))
+					assert.Equal(t, tc.diskOptions.AvailabilityZoneID, aws.ToString(input.AvailabilityZoneId))
+					require.NotNil(t, input.MultiAvailabilityZoneConfiguration)
+					assert.Equal(t, *tc.diskOptions.ConfigurationType, input.MultiAvailabilityZoneConfiguration.ConfigurationType)
+					require.Len(t, input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones, len(createZones))
+					for i, zone := range createZones {
+						assert.Equal(t, zone.Name, aws.ToString(input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[i].AvailabilityZone))
+						assert.Equal(t, zone.ID, aws.ToString(input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[i].AvailabilityZoneId))
+					}
+					return &ec2.CreateVolumeOutput{
+						VolumeId:         aws.String(tc.diskOptions.Tags[VolumeNameTagKey]),
+						Size:             aws.Int32(util.BytesToGiB(tc.diskOptions.CapacityBytes)),
+						AvailabilityZone: aws.String(tc.diskOptions.AvailabilityZone),
+					}, nil
+				}).MinTimes(1)
+
+			describedStandbys := tc.describedStandbys
+			if describedStandbys == nil {
+				describedStandbys = tc.expDisk.StandbyZones
+			}
+			standbyAZs := make([]types.StandbyVolumeAvailabilityZone, 0, len(describedStandbys))
+			for _, zone := range describedStandbys {
+				standbyAZs = append(standbyAZs, types.StandbyVolumeAvailabilityZone{
+					AvailabilityZone:   aws.String(zone.Name),
+					AvailabilityZoneId: aws.String(zone.ID),
+				})
+			}
+			describedPrimary := tc.describedPrimary
+			if describedPrimary.Name == "" && describedPrimary.ID == "" {
+				describedPrimary = AvailabilityZone{Name: tc.expDisk.AvailabilityZone, ID: tc.expDisk.AvailabilityZoneID}
+			}
+
+			mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumesInput{})).Return(&ec2.DescribeVolumesOutput{
+				Volumes: []types.Volume{
+					{
+						VolumeId:           aws.String(tc.diskOptions.Tags[VolumeNameTagKey]),
+						Size:               aws.Int32(util.BytesToGiB(tc.diskOptions.CapacityBytes)),
+						State:              types.VolumeStateAvailable,
+						AvailabilityZone:   aws.String(describedPrimary.Name),
+						AvailabilityZoneId: aws.String(describedPrimary.ID),
+						MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+							ConfigurationType:        types.MultiAzConfigurationTypeMultiAz1,
+							StandbyAvailabilityZones: standbyAZs,
+						},
+					},
+				},
+			}, nil).AnyTimes()
+			disk, err := c.CreateDisk(ctx, tc.volumeName, tc.diskOptions)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expDisk.VolumeID, disk.VolumeID)
+			assert.Equal(t, tc.expDisk.CapacityGiB, disk.CapacityGiB)
+			assert.Equal(t, tc.expDisk.AvailabilityZone, disk.AvailabilityZone)
+			assert.Equal(t, tc.expDisk.AvailabilityZoneID, disk.AvailabilityZoneID)
+			assert.Equal(t, tc.expDisk.StandbyZones, disk.StandbyZones)
+
+			mockCtrl.Finish()
+		})
+	}
+}
+
+func TestCreateDiskMultiAZRequiresZones(t *testing.T) {
+	t.Parallel()
+
+	configurationType := types.MultiAzConfigurationTypeMultiAz1
+	tests := []struct {
+		name          string
+		primaryZone   string
+		expectedError error
+	}{
+		{
+			name:          "missing primary",
+			expectedError: ErrInvalidArgument,
+		},
+		{
+			name:          "missing standby topology",
+			primaryZone:   "us-east-1a",
+			expectedError: ErrNotEnoughStandbyZones,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, ok := newCloud(NewMockEC2API(gomock.NewController(t))).(*cloud)
+			require.True(t, ok)
+			_, err := c.CreateDisk(t.Context(), "volume-name", &DiskOptions{
+				CapacityBytes:     util.GiBToBytes(1),
+				AvailabilityZone:  tc.primaryZone,
+				ConfigurationType: &configurationType,
+			})
+			require.ErrorIs(t, err, tc.expectedError)
+		})
+	}
+}
+
+func TestCreateDiskInvalidParameter(t *testing.T) {
+	t.Parallel()
+
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
+		func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
+			if input.DryRun != nil && *input.DryRun {
+				return nil, errors.New("Volume iops of 2147483647 is too high; maximum is 16000.")
+			}
+			return nil, &smithy.GenericAPIError{
+				Code:    "InvalidParameterValue",
+				Message: "invalid parameter",
+			}
+		},
+	).MinTimes(1)
+
+	c := newCloud(mockEC2)
+	_, err := c.CreateDisk(t.Context(), "volume-name", &DiskOptions{
+		CapacityBytes:    util.GiBToBytes(1),
+		AvailabilityZone: defaultZone,
+	})
+	require.ErrorIs(t, err, ErrInvalidArgument)
+}
+
+func TestSetMultiAZConfiguration(t *testing.T) {
+	t.Parallel()
+	configurationType := types.MultiAzConfigurationType("test-configuration")
+	input := &ec2.CreateVolumeInput{}
+
+	setMultiAZConfiguration(input, &configurationType, []AvailabilityZone{{Name: "us-east-1b", ID: "use1-az2"}})
+
+	require.NotNil(t, input.MultiAvailabilityZoneConfiguration)
+	assert.Equal(t, configurationType, input.MultiAvailabilityZoneConfiguration.ConfigurationType)
+	require.Len(t, input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones, 1)
+	assert.Equal(t, "us-east-1b", aws.ToString(input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[0].AvailabilityZone))
+	assert.Equal(t, "use1-az2", aws.ToString(input.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[0].AvailabilityZoneId))
+}
+
+func TestSelectStandbyZones(t *testing.T) {
+	t.Parallel()
+
+	t.Run("selects lowest latency and caches it", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+			func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+				require.Len(t, input.DataQueries, 2)
+				return &ec2.GetAwsNetworkPerformanceDataOutput{
+					DataResponses: []types.DataResponse{
+						{Id: aws.String("0"), MetricPoints: []types.MetricPoint{{Value: aws.Float32(2)}}},
+						{Id: aws.String("1"), MetricPoints: []types.MetricPoint{{Value: aws.Float32(1)}}},
+					},
+				}, nil
+			})
+
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+		primary := AvailabilityZone{ID: "use1-az4"}
+		zones := []AvailabilityZone{
+			primary,
+			{ID: "use1-az6"},
+			{ID: "use1-az2"},
+			{ID: "use1-az6"},
+		}
+
+		selected, err := c.selectStandbyZones(t.Context(), "volume-name", primary, zones, 1)
+		require.NoError(t, err)
+		assert.Equal(t, primary, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az2"}}, selected.standbyZones)
+
+		selected.standbyZones[0] = AvailabilityZone{ID: "changed"}
+		selected, err = c.selectStandbyZones(t.Context(), "volume-name", primary, []AvailabilityZone{{ID: "use1-az2"}, {ID: "use1-az8"}}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, primary, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az2"}}, selected.standbyZones)
+
+		selected, err = c.selectStandbyZones(t.Context(), "other-volume", primary, []AvailabilityZone{{ID: "use1-az8"}}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, primary, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az8"}}, selected.standbyZones)
+
+		selected, err = c.selectStandbyZones(t.Context(), "volume-name", AvailabilityZone{ID: "use1-az6"}, []AvailabilityZone{{ID: "use1-az2"}, {ID: "use1-az8"}}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, AvailabilityZone{ID: "use1-az6"}, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az2"}}, selected.standbyZones)
+
+		selected, err = c.selectStandbyZones(t.Context(), "volume-name", AvailabilityZone{ID: "use1-az2"}, []AvailabilityZone{{ID: "use1-az2"}, {ID: "use1-az8"}}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, AvailabilityZone{ID: "use1-az2"}, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az8"}}, selected.standbyZones)
+	})
+
+	t.Run("returns an error when too few zones are available", func(t *testing.T) {
+		t.Parallel()
+
+		c, ok := newCloud(NewMockEC2API(gomock.NewController(t))).(*cloud)
+		require.True(t, ok)
+		_, err := c.selectStandbyZones(t.Context(), "volume-name", AvailabilityZone{Name: "us-east-1a"}, []AvailabilityZone{{Name: "us-east-1a"}}, 1)
+		require.ErrorIs(t, err, ErrNotEnoughStandbyZones)
+	})
+
+	t.Run("returns a latency lookup error", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).Return(nil, errors.New("API error"))
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+
+		_, err := c.selectStandbyZones(
+			t.Context(),
+			"volume-name",
+			AvailabilityZone{ID: "use1-az4"},
+			[]AvailabilityZone{{ID: "use1-az6"}, {ID: "use1-az2"}},
+			1,
+		)
+		require.ErrorIs(t, err, ErrStandbyZoneSelection)
+	})
+
+	t.Run("supports multiple standby zones", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).Return(&ec2.GetAwsNetworkPerformanceDataOutput{
+			DataResponses: []types.DataResponse{
+				{Id: aws.String("0"), MetricPoints: []types.MetricPoint{{Value: aws.Float32(3)}}},
+				{Id: aws.String("1"), MetricPoints: []types.MetricPoint{{Value: aws.Float32(2)}}},
+				{Id: aws.String("2"), MetricPoints: []types.MetricPoint{{Value: aws.Float32(1)}}},
+			},
+		}, nil)
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+
+		selected, err := c.selectStandbyZones(
+			t.Context(),
+			"volume-name",
+			AvailabilityZone{ID: "use1-az4"},
+			[]AvailabilityZone{{ID: "use1-az6"}, {ID: "use1-az2"}, {ID: "use1-az8"}},
+			2,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, AvailabilityZone{ID: "use1-az4"}, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az2"}, {ID: "use1-az8"}}, selected.standbyZones)
+	})
+
+	t.Run("deduplicates mixed AZ names and IDs", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().DescribeAvailabilityZones(testutil.AnyContext(), &ec2.DescribeAvailabilityZonesInput{
+			ZoneNames: []string{"us-east-1a"},
+		}).Return(&ec2.DescribeAvailabilityZonesOutput{
+			AvailabilityZones: []types.AvailabilityZone{
+				{ZoneName: aws.String("us-east-1a"), ZoneId: aws.String("use1-az1")},
+			},
+		}, nil)
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+
+		selected, err := c.selectStandbyZones(
+			t.Context(),
+			"volume-name",
+			AvailabilityZone{Name: "us-east-1a"},
+			[]AvailabilityZone{{Name: "us-east-1a"}, {ID: "use1-az1"}, {ID: "use1-az2"}},
+			1,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, AvailabilityZone{ID: "use1-az1"}, selected.primary)
+		assert.Equal(t, []AvailabilityZone{{ID: "use1-az2"}}, selected.standbyZones)
+	})
+
+	t.Run("preserves conflicting AZ name and ID for API validation", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().DescribeAvailabilityZones(testutil.AnyContext(), &ec2.DescribeAvailabilityZonesInput{
+			ZoneNames: []string{"us-east-1a"},
+		}).Return(&ec2.DescribeAvailabilityZonesOutput{
+			AvailabilityZones: []types.AvailabilityZone{
+				{ZoneName: aws.String("us-east-1a"), ZoneId: aws.String("use1-az1")},
+			},
+		}, nil)
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+
+		conflicting := AvailabilityZone{Name: "us-east-1c", ID: "use1-az2"}
+		selected, err := c.selectStandbyZones(
+			t.Context(),
+			"volume-name",
+			AvailabilityZone{Name: "us-east-1a"},
+			[]AvailabilityZone{{Name: "us-east-1a"}, conflicting, {ID: "use1-az2"}},
+			1,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, AvailabilityZone{ID: "use1-az1"}, selected.primary)
+		assert.Equal(t, []AvailabilityZone{conflicting}, selected.standbyZones)
+	})
+}
+
+func TestFailoverVolume(t *testing.T) {
+	t.Parallel()
+
+	volume := func(activeAZ string, standbys ...types.StandbyVolumeAvailabilityZone) *types.Volume {
+		return &types.Volume{
+			VolumeId:         aws.String("vol-test-1234"),
+			AvailabilityZone: aws.String(activeAZ),
+			MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+				ConfigurationType:        types.MultiAzConfigurationTypeMultiAz1,
+				StandbyAvailabilityZones: standbys,
+			},
+		}
+	}
+
+	testCases := []struct {
+		name     string
+		volume   *types.Volume
+		targetAZ string
+		mockFunc func(*MockEC2API)
+		expErr   string
+		expErrIs error
+	}{
+		{
+			name: "success: failover completes with AZ names",
+			volume: volume(
+				"us-east-1a",
+				types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")},
+			),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(&ec2.FailoverVolumesOutput{}, nil),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(nil, errors.New("temporary DescribeVolumes error")),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")})}}, nil),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume("us-east-1b", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1a")})}}, nil),
+				)
+			},
+		},
+		{
+			name:     "fail: target AZ is not a standby",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1c")}),
+			targetAZ: "us-east-1b",
+			expErr:   "invalid argument: AZ us-east-1b is not a standby AZ for volume vol-test-1234",
+			expErrIs: ErrInvalidArgument,
+		},
+		{
+			name:     "fail: FailoverVolumes API returns error",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(nil, &smithy.GenericAPIError{
+						Code:    "InvalidParameterValue",
+						Message: "FailoverVolumes API error",
+					}),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")})}}, nil),
+				)
+			},
+			expErr:   "invalid argument: could not failover volume vol-test-1234 to AZ us-east-1b: api error InvalidParameterValue: FailoverVolumes API error",
+			expErrIs: ErrInvalidArgument,
+		},
+		{
+			name:     "success: retryable API error reconciles completed failover",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(nil, &smithy.GenericAPIError{
+						Code:    "RequestLimitExceeded",
+						Message: "request throttled",
+					}),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume("us-east-1b", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1a")})}}, nil),
+				)
+			},
+		},
+		{
+			name:     "success: failover already in progress",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(nil, &smithy.GenericAPIError{
+						Code:    "IncorrectState",
+						Message: "failover in progress",
+					}),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume("us-east-1b", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1a")})}}, nil),
+				)
+			},
+		},
+		{
+			name:     "fail: IncorrectState remains after short confirmation",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(nil, &smithy.GenericAPIError{
+						Code:    "IncorrectState",
+						Message: "source AZ is no longer active",
+					}),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")})}}, nil).Times(2),
+				)
+			},
+			expErr: "could not failover volume vol-test-1234 to AZ us-east-1b: api error IncorrectState: source AZ is no longer active",
+		},
+		{
+			name:     "fail: ambiguous API error cannot be reconciled",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(nil, errors.New("request failed")),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(nil, &smithy.GenericAPIError{
+						Code:    "InvalidVolume.NotFound",
+						Message: "volume not found",
+					}),
+				)
+			},
+			expErr:   "could not confirm failover of volume vol-test-1234 to AZ us-east-1b after API error request failed: resource was not found: volume \"vol-test-1234\"",
+			expErrIs: ErrNotFound,
+		},
+		{
+			name:     "fail: FailoverVolumes reports missing volume",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(nil, &smithy.GenericAPIError{
+						Code:    "InvalidVolume.NotFound",
+						Message: "volume not found",
+					}),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(nil, &smithy.GenericAPIError{
+						Code:    "InvalidVolume.NotFound",
+						Message: "volume not found",
+					}),
+				)
+			},
+			expErr:   "resource was not found: volume \"vol-test-1234\"",
+			expErrIs: ErrNotFound,
+		},
+		{
+			name:     "fail: volume disappears while waiting",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(&ec2.FailoverVolumesOutput{}, nil),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(nil, &smithy.GenericAPIError{
+						Code:    "InvalidVolume.NotFound",
+						Message: "volume not found",
+					}),
+				)
+			},
+			expErr:   "failed waiting for failover of volume vol-test-1234 to AZ us-east-1b: resource was not found: volume \"vol-test-1234\"",
+			expErrIs: ErrNotFound,
+		},
+		{
+			name:     "fail: permanent DescribeVolumes error while waiting",
+			volume:   volume("us-east-1a", types.StandbyVolumeAvailabilityZone{AvailabilityZone: aws.String("us-east-1b")}),
+			targetAZ: "us-east-1b",
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(&ec2.FailoverVolumesOutput{}, nil),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(nil, &smithy.GenericAPIError{
+						Code:    "UnauthorizedOperation",
+						Message: "not authorized",
+						Fault:   smithy.FaultClient,
+					}),
+				)
+			},
+			expErr: "failed waiting for failover of volume vol-test-1234 to AZ us-east-1b: api error UnauthorizedOperation: not authorized",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mockCtrl := gomock.NewController(t)
+			mockEC2 := NewMockEC2API(mockCtrl)
+			c, ok := newCloud(mockEC2).(*cloud)
+			require.True(t, ok)
+
+			if tc.mockFunc != nil {
+				tc.mockFunc(mockEC2)
+			}
+			err := c.failoverVolume(t.Context(), tc.volume, tc.targetAZ)
+			if tc.expErr != "" {
+				require.EqualError(t, err, tc.expErr)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.expErrIs != nil {
+				require.ErrorIs(t, err, tc.expErrIs)
+			}
+
+			mockCtrl.Finish()
+		})
+	}
+}
+
+func TestFailoverVolumeNotReadyDoesNotWait(t *testing.T) {
+	t.Parallel()
+
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	c, ok := newCloud(mockEC2).(*cloud)
+	require.True(t, ok)
+
+	volume := &types.Volume{
+		VolumeId:         aws.String("vol-test-1234"),
+		AvailabilityZone: aws.String("us-east-1a"),
+		MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+			ConfigurationType: types.MultiAzConfigurationTypeMultiAz1,
+			StandbyAvailabilityZones: []types.StandbyVolumeAvailabilityZone{
+				{AvailabilityZone: aws.String("us-east-1b")},
+			},
+		},
+	}
+	apiErr := &smithy.GenericAPIError{Code: "FailoverNotReady", Message: "failover not ready", Fault: smithy.FaultServer}
+	failoverErr := &smithyhttp.ResponseError{
+		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}},
+		Err:      apiErr,
+	}
+	require.True(t, c.rm.failoverVolumeRetryer.IsErrorRetryable(failoverErr))
+
+	mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+		VolumeId:                     aws.String("vol-test-1234"),
+		SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+	}), testutil.EC2Options()).Return(nil, failoverErr)
+	mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+		VolumeIds: []string{"vol-test-1234"},
+	})).Return(&ec2.DescribeVolumesOutput{Volumes: []types.Volume{*volume}}, nil).Times(1)
+
+	err := c.failoverVolume(t.Context(), volume, "us-east-1b")
+	require.ErrorIs(t, err, apiErr)
+	require.ErrorContains(t, err, "could not failover volume vol-test-1234 to AZ us-east-1b")
+}
+
+func TestAvailabilityZonesMatch(t *testing.T) {
+	testCases := []struct {
+		name                 string
+		firstAZ, firstAZID   string
+		secondAZ, secondAZID string
+		expected             bool
+	}{
+		{
+			name:     "same name",
+			firstAZ:  "us-east-1a",
+			secondAZ: "us-east-1a",
+			expected: true,
+		},
+		{
+			name:       "same ID",
+			firstAZID:  "use1-az1",
+			secondAZID: "use1-az1",
+			expected:   true,
+		},
+		{
+			name:       "matching name with conflicting IDs",
+			firstAZ:    "us-east-1a",
+			firstAZID:  "use1-az1",
+			secondAZ:   "us-east-1a",
+			secondAZID: "use1-az2",
+		},
+		{
+			name:       "matching ID with conflicting names",
+			firstAZ:    "us-east-1a",
+			firstAZID:  "use1-az1",
+			secondAZ:   "us-east-1b",
+			secondAZID: "use1-az1",
+		},
+		{
+			name:     "different zones",
+			firstAZ:  "us-east-1a",
+			secondAZ: "us-east-1b",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, availabilityZonesMatch(tc.firstAZ, tc.firstAZID, tc.secondAZ, tc.secondAZID))
+		})
+	}
+}
+
+func TestGetInterAZLatency(t *testing.T) {
+	t.Parallel()
+
+	sourceAZ := AvailabilityZone{ID: "use1-az4"}
+	destinationAZs := []AvailabilityZone{{ID: "use1-az6"}, {ID: "use1-az2"}}
+	validateInput := func(t *testing.T, input *ec2.GetAwsNetworkPerformanceDataInput) {
+		t.Helper()
+		require.Equal(t, []types.DataQuery{
+			{
+				Id:          aws.String("0"),
+				Source:      aws.String("use1-az4"),
+				Destination: aws.String("use1-az6"),
+				Metric:      types.MetricTypeAggregateLatency,
+				Period:      types.PeriodTypeFiveMinutes,
+				Statistic:   types.StatisticTypeP50,
+			},
+			{
+				Id:          aws.String("1"),
+				Source:      aws.String("use1-az4"),
+				Destination: aws.String("use1-az2"),
+				Metric:      types.MetricTypeAggregateLatency,
+				Period:      types.PeriodTypeFiveMinutes,
+				Statistic:   types.StatisticTypeP50,
+			},
+		}, input.DataQueries)
+		require.NotNil(t, input.StartTime)
+		require.NotNil(t, input.EndTime)
+		assert.Equal(t, 30*time.Minute, input.EndTime.Sub(*input.StartTime))
+		assert.Equal(t, input.EndTime.Truncate(5*time.Minute), *input.EndTime)
+		assert.False(t, input.EndTime.After(time.Now().UTC()))
+	}
+
+	t.Run("maps responses by query ID", func(t *testing.T) {
+		t.Parallel()
+
+		older := time.Date(2026, time.September, 17, 18, 0, 0, 0, time.UTC)
+		newer := older.Add(5 * time.Minute)
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+			func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+				validateInput(t, input)
+				return &ec2.GetAwsNetworkPerformanceDataOutput{
+					DataResponses: []types.DataResponse{
+						{
+							Id:          aws.String("0"),
+							Destination: aws.String("unexpected"),
+							MetricPoints: []types.MetricPoint{
+								{EndDate: &newer, Value: ptr.Float32(1.25)},
+								{EndDate: &older, Value: ptr.Float32(9.5)},
+							},
+						},
+						{
+							Id: aws.String("unexpected"),
+							MetricPoints: []types.MetricPoint{
+								{Value: ptr.Float32(9.5)},
+							},
+						},
+						{
+							Id: aws.String("1"),
+							MetricPoints: []types.MetricPoint{
+								{Value: ptr.Float32(2.5)},
+							},
+						},
+					},
+				}, nil
+			})
+
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+		result, err := c.getInterAZLatency(t.Context(), sourceAZ, destinationAZs)
+		require.NoError(t, err)
+		assert.Equal(t, map[AvailabilityZone]float32{
+			{ID: "use1-az6"}: 1.25,
+			{ID: "use1-az2"}: 2.5,
+		}, result)
+	})
+
+	t.Run("follows pagination", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		gomock.InOrder(
+			mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+				func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+					validateInput(t, input)
+					assert.Nil(t, input.NextToken)
+					return &ec2.GetAwsNetworkPerformanceDataOutput{
+						DataResponses: []types.DataResponse{{
+							Id:           aws.String("0"),
+							MetricPoints: []types.MetricPoint{{Value: ptr.Float32(1.25)}},
+						}},
+						NextToken: aws.String("next"),
+					}, nil
+				}),
+			mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+				func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+					validateInput(t, input)
+					assert.Equal(t, "next", aws.ToString(input.NextToken))
+					return &ec2.GetAwsNetworkPerformanceDataOutput{
+						DataResponses: []types.DataResponse{{
+							Id:           aws.String("1"),
+							MetricPoints: []types.MetricPoint{{Value: ptr.Float32(2.5)}},
+						}},
+					}, nil
+				}),
+		)
+
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+		result, err := c.getInterAZLatency(t.Context(), sourceAZ, destinationAZs)
+		require.NoError(t, err)
+		assert.Equal(t, map[AvailabilityZone]float32{
+			{ID: "use1-az6"}: 1.25,
+			{ID: "use1-az2"}: 2.5,
+		}, result)
+	})
+
+	t.Run("returns API error", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+			func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+				validateInput(t, input)
+				return nil, errors.New("API error")
+			})
+
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+		_, err := c.getInterAZLatency(t.Context(), sourceAZ, destinationAZs)
+		require.EqualError(t, err, "could not get network performance data: API error")
+	})
+
+	t.Run("rejects missing latency", func(t *testing.T) {
+		t.Parallel()
+
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+			func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+				validateInput(t, input)
+				return &ec2.GetAwsNetworkPerformanceDataOutput{
+					DataResponses: []types.DataResponse{
+						{
+							Id: aws.String("0"),
+							MetricPoints: []types.MetricPoint{
+								{Value: ptr.Float32(1.25)},
+							},
+						},
+					},
+				}, nil
+			})
+
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+		_, err := c.getInterAZLatency(t.Context(), sourceAZ, destinationAZs)
+		require.EqualError(t, err, "network performance response has no latency for availability zones: use1-az2")
+	})
+
+	t.Run("resolves availability zone names", func(t *testing.T) {
+		t.Parallel()
+
+		source := AvailabilityZone{Name: "us-east-1c"}
+		destinations := []AvailabilityZone{{Name: "us-east-1d"}}
+		mockCtrl := gomock.NewController(t)
+		mockEC2 := NewMockEC2API(mockCtrl)
+		mockEC2.EXPECT().DescribeAvailabilityZones(testutil.AnyContext(), gomock.Eq(&ec2.DescribeAvailabilityZonesInput{
+			ZoneNames: []string{"us-east-1c", "us-east-1d"},
+		})).Return(&ec2.DescribeAvailabilityZonesOutput{
+			AvailabilityZones: []types.AvailabilityZone{
+				{ZoneId: aws.String("use1-az4"), ZoneName: aws.String("us-east-1c")},
+				{ZoneId: aws.String("use1-az6"), ZoneName: aws.String("us-east-1d")},
+			},
+		}, nil)
+		mockEC2.EXPECT().GetAwsNetworkPerformanceData(testutil.AnyContext(), testutil.OfType(&ec2.GetAwsNetworkPerformanceDataInput{}), testutil.EC2Options()).DoAndReturn(
+			func(_ context.Context, input *ec2.GetAwsNetworkPerformanceDataInput, _ ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+				require.Len(t, input.DataQueries, 1)
+				assert.Equal(t, "use1-az4", aws.ToString(input.DataQueries[0].Source))
+				assert.Equal(t, "use1-az6", aws.ToString(input.DataQueries[0].Destination))
+				require.NotNil(t, input.StartTime)
+				require.NotNil(t, input.EndTime)
+				return &ec2.GetAwsNetworkPerformanceDataOutput{
+					DataResponses: []types.DataResponse{
+						{
+							Id: aws.String("0"),
+							MetricPoints: []types.MetricPoint{
+								{Value: ptr.Float32(1.25)},
+							},
+						},
+					},
+				}, nil
+			})
+
+		c, ok := newCloud(mockEC2).(*cloud)
+		require.True(t, ok)
+		result, err := c.getInterAZLatency(t.Context(), source, destinations)
+		require.NoError(t, err)
+		assert.Equal(t, map[AvailabilityZone]float32{{Name: "us-east-1d"}: 1.25}, result)
+	})
+}
+
+func TestFailoverIfNeededValidation(t *testing.T) {
+	t.Parallel()
+
+	mazVolume := func(activeAZ string) *types.Volume {
+		return &types.Volume{
+			VolumeId:         aws.String("vol-test-1234"),
+			AvailabilityZone: aws.String(activeAZ),
+			MultiAvailabilityZoneConfiguration: &types.MultiAvailabilityZoneVolumeConfiguration{
+				ConfigurationType: types.MultiAzConfigurationTypeMultiAz1,
+				StandbyAvailabilityZones: []types.StandbyVolumeAvailabilityZone{
+					{AvailabilityZone: aws.String("us-east-1b")},
+				},
+			},
+		}
+	}
+
+	testCases := []struct {
+		name     string
+		volume   *types.Volume
+		instance *types.Instance
+		mockFunc func(*MockEC2API)
+		expErr   string
+	}{
+		{
+			name:     "success: target is active AZ",
+			volume:   mazVolume("us-east-1a"),
+			instance: &types.Instance{Placement: &types.Placement{AvailabilityZone: aws.String("us-east-1a")}},
+		},
+		{
+			name:   "success: target is standby AZ",
+			volume: mazVolume("us-east-1a"),
+			instance: &types.Instance{
+				InstanceId: aws.String("i-test"),
+				Placement:  &types.Placement{AvailabilityZone: aws.String("us-east-1b")},
+			},
+			mockFunc: func(mockEC2 *MockEC2API) {
+				gomock.InOrder(
+					mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
+						VolumeId:                     aws.String("vol-test-1234"),
+						SourceActiveAvailabilityZone: aws.String("us-east-1a"),
+					}), testutil.EC2Options()).Return(&ec2.FailoverVolumesOutput{
+						VolumeFailovers: []types.VolumeFailoverInfo{
+							{
+								VolumeId:                     aws.String("vol-test-1234"),
+								TargetActiveAvailabilityZone: aws.String("us-east-1b"),
+							},
+						},
+					}, nil),
+					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(&ec2.DescribeVolumesInput{
+						VolumeIds: []string{"vol-test-1234"},
+					})).Return(&ec2.DescribeVolumesOutput{
+						Volumes: []types.Volume{*mazVolume("us-east-1b")},
+					}, nil),
+				)
+			},
+		},
+		{
+			name:   "fail: instance placement missing",
+			volume: mazVolume("us-east-1a"),
+			expErr: "could not determine availability zone of target instance for volume \"vol-test-1234\"",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mockCtrl := gomock.NewController(t)
+			mockEC2 := NewMockEC2API(mockCtrl)
+			if tc.mockFunc != nil {
+				tc.mockFunc(mockEC2)
+			}
+
+			c, ok := newCloud(mockEC2).(*cloud)
+			require.True(t, ok)
+			err := c.failoverIfNeeded(t.Context(), tc.volume, tc.instance)
+			if tc.expErr == "" {
+				require.NoError(t, err)
+				return
+			}
+
+			require.ErrorContains(t, err, tc.expErr)
 		})
 	}
 }

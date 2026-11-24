@@ -129,6 +129,14 @@ func (b *ec2ClientBase) DescribeInstanceTypes(ctx context.Context, params *ec2.D
 	return b.client.DescribeInstanceTypes(ctx, params, optFns...)
 }
 
+func (b *ec2ClientBase) FailoverVolumes(ctx context.Context, params *ec2.FailoverVolumesInput, optFns ...func(*ec2.Options)) (*ec2.FailoverVolumesOutput, error) {
+	return b.client.FailoverVolumes(ctx, params, optFns...)
+}
+
+func (b *ec2ClientBase) GetAwsNetworkPerformanceData(ctx context.Context, params *ec2.GetAwsNetworkPerformanceDataInput, optFns ...func(*ec2.Options)) (*ec2.GetAwsNetworkPerformanceDataOutput, error) {
+	return b.client.GetAwsNetworkPerformanceData(ctx, params, optFns...)
+}
+
 // SagmeMakerAPI stub functions.
 
 func (b *sageMakerClientBase) AttachClusterNodeVolume(ctx context.Context, params *sagemaker.AttachClusterNodeVolumeInput, optFns ...func(*sagemaker.Options)) (*sagemaker.AttachClusterNodeVolumeOutput, error) {
