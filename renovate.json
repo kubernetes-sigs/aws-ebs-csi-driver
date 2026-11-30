@@ -49,6 +49,12 @@
       "groupName": "CI dependencies"
     },
     {
+      "description": "Group e2e Go dependency updates",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["tests/e2e/go.mod"],
+      "groupName": "e2e Go dependencies"
+    },
+    {
       "description": "Update the Go compiler and indirect dependencies in both modules",
       "matchManagers": ["gomod"],
       "matchDepTypes": ["golang", "indirect"],
