@@ -23,6 +23,12 @@ make bin/aws
 
 case ${1} in
 test-e2e-functional)
+  go run sigs.k8s.io/boskos/cmd/aws-janitor@fdaf2e0 \
+  --ttl=10m \
+  --path=s3://cloud-provider-aws-shared-e2e/objs.json \
+  --exclude-tags=Shared=Ignore \
+  --enable-target-group-clean=true \
+  --clean-ecr-repositories=aws-ebs-csi-driver
   TEST="functional"
   ;;
 test-e2e-disruptive)
@@ -98,6 +104,8 @@ test-e2e-parameters)
   exit 1
   ;;
 esac
+
+exit 1
 
 export CLUSTER_NAME="e2e-${BUILD_ID:-${RANDOM}}.k8s.local"
 # Use S3 bucket created for CI
