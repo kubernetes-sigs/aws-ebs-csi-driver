@@ -19,6 +19,7 @@ limitations under the License.
 package mounter
 
 import (
+	"context"
 	"errors"
 
 	mountutils "k8s.io/mount-utils"
@@ -95,4 +96,8 @@ func (m *NodeMounter) Unstage(path string) error {
 
 func (m *NodeMounter) GetVolumeStats(volumePath string) (VolumeStats, error) {
 	return VolumeStats{}, errors.New(stubMessage)
+}
+
+func (m *NodeMounter) Trim(ctx context.Context, target string) (string, error) {
+	return "", errors.New(stubMessage)
 }

@@ -382,3 +382,13 @@ func (m *NodeMounter) GetVolumeStats(volumePath string) (VolumeStats, error) {
 
 	return stats, nil
 }
+
+// Trim runs fstrim on the filesystem mounted at target and returns how much fstrim reports that it trimmed, for example
+// "1 GiB (1073741824 bytes) trimmed", or "" if the device does not support TRIM. Canceling ctx kills fstrim.
+func (m *NodeMounter) Trim(ctx context.Context, target string) (string, error) {
+	output, err := m.Exec.CommandContext(ctx, "fstrim", "--verbose", "--quiet-unsupported", target).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("fstrim failed: %w, output: %s", err, strings.TrimSpace(string(output)))
+	}
+	return strings.TrimPrefix(strings.TrimSpace(string(output)), target+": "), nil
+}

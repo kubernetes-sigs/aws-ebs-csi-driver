@@ -26,6 +26,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
@@ -56,10 +58,14 @@ const (
 	VolumeTypeIO1 = "io1"
 	// VolumeTypeIO2 represents a provisioned IOPS SSD type of volume.
 	VolumeTypeIO2 = "io2"
+	// VolumeTypeIO2A represents a provisioned IOPS SSD volume type.
+	VolumeTypeIO2A = "io2a"
 	// VolumeTypeGP2 represents a general purpose SSD type of volume.
 	VolumeTypeGP2 = "gp2"
 	// VolumeTypeGP3 represents a general purpose SSD type of volume.
 	VolumeTypeGP3 = "gp3"
+	// VolumeTypeGP3A represents a general purpose SSD volume type.
+	VolumeTypeGP3A = "gp3a"
 	// VolumeTypeSC1 represents a cold HDD (sc1) type of volume.
 	VolumeTypeSC1 = "sc1"
 	// VolumeTypeST1 represents a throughput-optimized HDD type of volume.
@@ -80,14 +86,17 @@ const (
 	gp3FallbackMaxIOPS = 16000
 	gp3MinTotalIOPS    = 3000
 	gp3MaxIOPSPerGB    = 500
+	gp3aMinTotalIOPS   = 1000
 )
 
 var (
 	ValidVolumeTypes = []string{
 		VolumeTypeIO1,
 		VolumeTypeIO2,
+		VolumeTypeIO2A,
 		VolumeTypeGP2,
 		VolumeTypeGP3,
+		VolumeTypeGP3A,
 		VolumeTypeSC1,
 		VolumeTypeST1,
 		VolumeTypeStandard,
@@ -95,9 +104,12 @@ var (
 )
 
 const (
-	cacheForgetDelay          = 1 * time.Hour
-	volInitCacheForgetDelay   = 6 * time.Hour
-	iopsLimitCacheForgetDelay = 12 * time.Hour
+	cacheForgetDelay            = 1 * time.Hour
+	volInitCacheForgetDelay     = 6 * time.Hour
+	iopsLimitCacheForgetDelay   = 12 * time.Hour
+	standbyZoneCacheForgetDelay = 12 * time.Hour
+
+	multiAZ1StandbyZoneCount = 1
 
 	dryRunInterval = 3 * time.Hour
 
@@ -215,6 +227,12 @@ var (
 
 	// ErrLimitExceeded is returned if a user exceeds a quota.
 	ErrLimitExceeded = errors.New("limit exceeded")
+
+	// ErrNotEnoughStandbyZones is returned when a Multi-AZ volume cannot use enough zones.
+	ErrNotEnoughStandbyZones = errors.New("not enough standby availability zones")
+
+	// ErrStandbyZoneSelection is returned when the driver cannot select a standby zone.
+	ErrStandbyZoneSelection = errors.New("could not select standby availability zones")
 )
 
 // Set during build time via -ldflags.
@@ -251,6 +269,17 @@ var invalidParameterErrorCodes = map[string]struct{}{
 	"ValidationError":             {},
 }
 
+// AvailabilityZone identifies an AWS Availability Zone.
+type AvailabilityZone struct {
+	Name string
+	ID   string
+}
+
+type multiAZZoneSelection struct {
+	primary      AvailabilityZone
+	standbyZones []AvailabilityZone
+}
+
 // Disk represents a EBS volume.
 type Disk struct {
 	VolumeID           string
@@ -262,6 +291,7 @@ type Disk struct {
 	OutpostArn         string
 	KmsKeyID           string
 	Attachments        []string
+	StandbyZones       []AvailabilityZone
 }
 
 // DiskOptions represents parameters to create an EBS volume.
@@ -284,6 +314,9 @@ type DiskOptions struct {
 	SnapshotID               string
 	SourceVolumeID           string
 	VolumeInitializationRate int32
+	TrimOnAttach             string
+	ConfigurationType        *types.MultiAzConfigurationType
+	TopologyZones            []AvailabilityZone
 }
 
 // ModifyDiskOptions represents parameters to modify an EBS volume.
@@ -293,6 +326,7 @@ type ModifyDiskOptions struct {
 	Throughput                int32
 	IOPSPerGB                 int32
 	AllowIopsIncreaseOnResize bool
+	TrimOnAttach              string
 }
 
 // iopsLimits represents the IOPS limits set by EBS of a volume dependent on the volume type.
@@ -307,6 +341,8 @@ type getVolumeLimitsParams struct {
 	availabilityZone   string
 	availabilityZoneId string
 	outpostArn         string
+	configurationType  *types.MultiAzConfigurationType
+	standbyZones       []AvailabilityZone
 }
 
 // ModifyTagsOptions represents parameter to modify the tags of an existing EBS volume.
@@ -360,10 +396,12 @@ type ec2ListSnapshotsResponse struct {
 // volumeWaitParameters dictates how to poll for volume events.
 // E.g. how often to check if volume is created after an EC2 CreateVolume call.
 type volumeWaitParameters struct {
-	creationInitialDelay time.Duration
-	creationBackoff      wait.Backoff
-	modificationBackoff  wait.Backoff
-	attachmentBackoff    wait.Backoff
+	creationInitialDelay          time.Duration
+	creationBackoff               wait.Backoff
+	modificationBackoff           wait.Backoff
+	attachmentBackoff             wait.Backoff
+	failoverBackoff               wait.Backoff
+	failoverIncorrectStateBackoff wait.Backoff
 }
 
 var (
@@ -387,6 +425,20 @@ var (
 			Duration: 1 * time.Second,
 			Factor:   1.8,
 			Steps:    13,
+		},
+
+		failoverBackoff: wait.Backoff{
+			Duration: 1 * time.Second,
+			Factor:   1.1,
+			Jitter:   0.1,
+			Steps:    36,
+		},
+
+		failoverIncorrectStateBackoff: wait.Backoff{
+			Duration: 1200 * time.Millisecond,
+			Factor:   1.5,
+			Jitter:   0.1,
+			Steps:    5,
 		},
 
 		modificationBackoff: wait.Backoff{
@@ -433,6 +485,7 @@ type cloud struct {
 	volumeInitializations expiringcache.ExpiringCache[string, volumeInitialization]
 	latestIOPSLimits      expiringcache.ExpiringCache[string, iopsLimits]
 	cardCountCache        expiringcache.ExpiringCache[string, int]
+	selectedStandbyZones  expiringcache.ExpiringCache[string, []AvailabilityZone]
 	accountID             string
 	accountIDOnce         sync.Once
 	attemptDryRun         atomic.Bool
@@ -528,6 +581,7 @@ func NewCloud(region string, awsSdkDebugLog bool, userAgentExtra string, batchin
 		volumeInitializations: expiringcache.New[string, volumeInitialization](volInitCacheForgetDelay),
 		latestIOPSLimits:      expiringcache.New[string, iopsLimits](iopsLimitCacheForgetDelay),
 		cardCountCache:        expiringcache.New[string, int](cacheForgetDelay),
+		selectedStandbyZones:  expiringcache.New[string, []AvailabilityZone](standbyZoneCacheForgetDelay),
 	}
 
 	// Ensure an EC2 Dry-run API call is made on startup and every dryRunInterval
@@ -727,15 +781,17 @@ func extractVolumeKey(v *types.Volume, batcher volumeBatcherType) (string, error
 
 func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *DiskOptions) (*Disk, error) {
 	var (
-		createType string
-		iops       int32
-		err        error
-		size       int32
-		outpostArn string
-		volumeID   string
+		createType   string
+		iops         int32
+		err          error
+		size         int32
+		outpostArn   string
+		volumeID     string
+		standbyZones []AvailabilityZone
 	)
 
 	isClone := diskOptions.SourceVolumeID != ""
+	isMultiAZ := diskOptions.ConfigurationType != nil && *diskOptions.ConfigurationType == types.MultiAzConfigurationTypeMultiAz1
 
 	capacityGiB := util.BytesToGiB(diskOptions.CapacityBytes)
 
@@ -760,12 +816,33 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 
 	zone := diskOptions.AvailabilityZone
 	zoneID := diskOptions.AvailabilityZoneID
+	if isMultiAZ && zone == "" && zoneID == "" {
+		// The controller received no topology information. Kubernetes should never
+		// send this request, so fail instead of creating a likely unusable volume.
+		return nil, fmt.Errorf("%w: primary availability zone is not set", ErrInvalidArgument)
+	}
 	if zone == "" && zoneID == "" {
 		zone, err = c.randomAvailabilityZone(ctx)
 		klog.V(5).InfoS("[Debug] AZ is not provided. Using node AZ", "zone", zone)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get availability zone %w", err)
 		}
+	}
+
+	if isMultiAZ {
+		selection, err := c.selectStandbyZones(
+			ctx,
+			volumeName,
+			AvailabilityZone{Name: zone, ID: zoneID},
+			diskOptions.TopologyZones,
+			multiAZ1StandbyZoneCount,
+		)
+		if err != nil {
+			return nil, err
+		}
+		zone = selection.primary.Name
+		zoneID = selection.primary.ID
+		standbyZones = selection.standbyZones
 	}
 
 	// The first client token used for any volume is the volume name as provided via CSI
@@ -789,6 +866,8 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 		availabilityZone:   zone,
 		availabilityZoneId: zoneID,
 		outpostArn:         diskOptions.OutpostArn,
+		configurationType:  diskOptions.ConfigurationType,
+		standbyZones:       standbyZones,
 	}
 
 	iopsLimits := c.getVolumeLimits(ctx, createType, azParams)
@@ -829,7 +908,7 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 		if diskOptions.Encrypted != nil {
 			createRequestInput.Encrypted = diskOptions.Encrypted
 		}
-		size, outpostArn, volumeID, err = c.createVolumeHelper(ctx, diskOptions, createRequestInput, iops, diskOptions.Throughput, zone, zoneID)
+		size, outpostArn, volumeID, err = c.createVolumeHelper(ctx, diskOptions, createRequestInput, iops, diskOptions.Throughput, zone, zoneID, standbyZones)
 	}
 	if err != nil {
 		switch {
@@ -844,7 +923,7 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 			}
 			c.latestClientTokens.Set(volumeName, &nextTokenNumber)
 			return nil, ErrIdempotentParameterMismatch
-		case isAWSErrorInvalidParameterCombination(err):
+		case isAWSErrorInvalidParameter(err):
 			return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 		case isAWSErrorVolumeLimitExceeded(err):
 			// EC2 API does NOT handle idempotency correctly when a theoretical volume
@@ -903,7 +982,7 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 
 	klog.V(7).InfoS("CreateDisk: volume created successfully", "volumeName", volumeName, "volume", volume)
 
-	return &Disk{
+	disk := &Disk{
 		CapacityGiB:        size,
 		VolumeID:           volumeID,
 		AvailabilityZone:   aws.ToString(volume.AvailabilityZone),
@@ -911,7 +990,11 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 		SnapshotID:         diskOptions.SnapshotID,
 		SourceVolumeID:     diskOptions.SourceVolumeID,
 		OutpostArn:         outpostArn,
-	}, nil
+	}
+	if isMultiAZ {
+		disk.StandbyZones = standbyAvailabilityZones(volume)
+	}
+	return disk, nil
 }
 
 func (c *cloud) createCloneHelper(ctx context.Context, input *ec2.CopyVolumesInput, iops int32, throughput int32) (int32, string, string, error) {
@@ -933,7 +1016,7 @@ func (c *cloud) createCloneHelper(ctx context.Context, input *ec2.CopyVolumesInp
 	return *copyResponse.Volumes[0].Size, aws.ToString(copyResponse.Volumes[0].OutpostArn), aws.ToString(copyResponse.Volumes[0].VolumeId), nil
 }
 
-func (c *cloud) createVolumeHelper(ctx context.Context, diskOptions *DiskOptions, input *ec2.CreateVolumeInput, iops int32, throughput int32, zone string, zoneID string) (int32, string, string, error) {
+func (c *cloud) createVolumeHelper(ctx context.Context, diskOptions *DiskOptions, input *ec2.CreateVolumeInput, iops int32, throughput int32, zone string, zoneID string, standbyZones []AvailabilityZone) (int32, string, string, error) {
 	if len(zone) > 0 {
 		input.AvailabilityZone = aws.String(zone)
 	}
@@ -963,7 +1046,10 @@ func (c *cloud) createVolumeHelper(ctx context.Context, diskOptions *DiskOptions
 	if diskOptions.VolumeInitializationRate > 0 {
 		input.VolumeInitializationRate = aws.Int32(diskOptions.VolumeInitializationRate)
 	}
-
+	if diskOptions.TrimOnAttach != "" {
+		input.TrimOnAttach = types.TrimOnAttach(diskOptions.TrimOnAttach)
+	}
+	setMultiAZConfiguration(input, diskOptions.ConfigurationType, standbyZones)
 	createResponse, err := c.ec2.CreateVolume(ctx, input, func(o *ec2.Options) {
 		o.Retryer = c.rm.createVolumeRetryer
 	})
@@ -971,6 +1057,42 @@ func (c *cloud) createVolumeHelper(ctx context.Context, diskOptions *DiskOptions
 		return 0, "", "", err
 	}
 	return *createResponse.Size, aws.ToString(createResponse.OutpostArn), aws.ToString(createResponse.VolumeId), nil
+}
+
+func setMultiAZConfiguration(input *ec2.CreateVolumeInput, configurationType *types.MultiAzConfigurationType, zones []AvailabilityZone) {
+	if configurationType == nil {
+		return
+	}
+
+	standbys := make([]types.StandbyVolumeAvailabilityZoneRequest, 0, len(zones))
+	for _, zone := range zones {
+		standby := types.StandbyVolumeAvailabilityZoneRequest{}
+		if zone.Name != "" {
+			standby.AvailabilityZone = aws.String(zone.Name)
+		}
+		if zone.ID != "" {
+			standby.AvailabilityZoneId = aws.String(zone.ID)
+		}
+		standbys = append(standbys, standby)
+	}
+	input.MultiAvailabilityZoneConfiguration = &types.MultiAvailabilityZoneVolumeConfigurationRequest{
+		ConfigurationType:        *configurationType,
+		StandbyAvailabilityZones: standbys,
+	}
+}
+
+func standbyAvailabilityZones(volume *types.Volume) []AvailabilityZone {
+	if volume == nil || volume.MultiAvailabilityZoneConfiguration == nil {
+		return nil
+	}
+
+	zones := make([]AvailabilityZone, 0, len(volume.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones))
+	for _, standby := range volume.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones {
+		zones = append(zones, AvailabilityZone{
+			Name: aws.ToString(standby.AvailabilityZone),
+		})
+	}
+	return zones
 }
 
 // execBatchDescribeVolumesModifications executes a batched DescribeVolumesModifications API call.
@@ -1104,6 +1226,9 @@ func (c *cloud) ResizeOrModifyDisk(ctx context.Context, volumeID string, newSize
 	if options.Throughput != 0 {
 		req.Throughput = aws.Int32(options.Throughput)
 	}
+	if options.TrimOnAttach != "" {
+		req.TrimOnAttach = types.TrimOnAttach(options.TrimOnAttach)
+	}
 
 	var sizeToUse int32
 	if req.Size != nil {
@@ -1137,6 +1262,11 @@ func (c *cloud) ResizeOrModifyDisk(ctx context.Context, volumeID string, newSize
 		// EBS doesn't handle empty outpost arn, so we have to include it only when it's non-empty
 		if volume.OutpostArn != nil {
 			azParams.outpostArn = *volume.OutpostArn
+		}
+		if volume.MultiAvailabilityZoneConfiguration != nil {
+			configurationType := volume.MultiAvailabilityZoneConfiguration.ConfigurationType
+			azParams.configurationType = &configurationType
+			azParams.standbyZones = standbyAvailabilityZones(volume)
 		}
 		iopsLimits := c.getVolumeLimits(ctx, string(volTypeToUse), azParams)
 		req.Iops = aws.Int32(capIOPS(string(volTypeToUse), sizeToUse, iopsForModify, iopsLimits, true))
@@ -1300,14 +1430,45 @@ func (c *cloud) getCardCount(ctx context.Context, instanceType string) int {
 	return cards
 }
 
-func (c *cloud) AttachDisk(ctx context.Context, volumeID, nodeID string) (string, error) {
+func (c *cloud) AttachDisk(ctx context.Context, volumeID, nodeID string, knownSingleAZ bool) (string, error) {
 	if util.IsHyperPodNode(nodeID) {
+		if !knownSingleAZ {
+			volume, err := c.getVolume(ctx, &ec2.DescribeVolumesInput{
+				VolumeIds: []string{volumeID},
+			})
+			if err != nil {
+				if errors.Is(err, ErrNotFound) || isAWSErrorVolumeNotFound(err) {
+					return "", fmt.Errorf("%w: volume %q", ErrNotFound, volumeID)
+				}
+				return "", fmt.Errorf("could not describe volume %q for attach: %w", volumeID, err)
+			}
+			if isMultiAZVolume(volume) {
+				return "", fmt.Errorf("%w: Multi-AZ volumes cannot attach to HyperPod nodes", ErrInvalidArgument)
+			}
+		}
 		return c.attachDiskHyperPod(ctx, volumeID, nodeID)
 	}
 
 	instance, err := c.getInstance(ctx, nodeID)
 	if err != nil {
 		return "", err
+	}
+
+	if !knownSingleAZ {
+		volume, err := c.getVolume(ctx, &ec2.DescribeVolumesInput{
+			VolumeIds: []string{volumeID},
+		})
+		if err != nil {
+			if errors.Is(err, ErrNotFound) || isAWSErrorVolumeNotFound(err) {
+				return "", fmt.Errorf("%w: volume %q", ErrNotFound, volumeID)
+			}
+			return "", fmt.Errorf("could not describe volume %q for attach: %w", volumeID, err)
+		}
+		if isMultiAZVolume(volume) {
+			if err := c.failoverIfNeeded(ctx, volume, instance); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	likelyBadDeviceNames, ok := c.likelyBadDeviceNames.Get(nodeID)
@@ -1364,6 +1525,12 @@ func (c *cloud) AttachDisk(ctx context.Context, volumeID, nodeID string) (string
 	// This could happen when request volume already attached to request node,
 	// but is incompatible with the specified volume_capability or readonly flag
 	return device.Path, nil
+}
+
+func isMultiAZVolume(volume *types.Volume) bool {
+	return volume != nil &&
+		volume.MultiAvailabilityZoneConfiguration != nil &&
+		volume.MultiAvailabilityZoneConfiguration.ConfigurationType == types.MultiAzConfigurationTypeMultiAz1
 }
 
 func (c *cloud) attachDiskHyperPod(ctx context.Context, volumeID, nodeID string) (string, error) {
@@ -2667,13 +2834,6 @@ func isAWSErrorIdempotentParameterMismatch(err error) bool {
 	return isAWSError(err, "IdempotentParameterMismatch")
 }
 
-// isAWSErrorInvalidParameterCombination returns a boolean indicating whether the
-// given error is an AWS InvalidParameterCombination error.
-// This error is reported when the combination of parameters passed to ec2 makes the request invalid.
-func isAWSErrorInvalidParameterCombination(err error) bool {
-	return isAWSError(err, "InvalidParameterCombination")
-}
-
 // isAWSErrorBlockDeviceInUse returns a boolean indicating whether the
 // given error appears to be a block device name already in use error.
 func isAWSErrorBlockDeviceInUse(err error) bool {
@@ -2802,6 +2962,8 @@ func (c *cloud) checkDesiredState(ctx context.Context, volumeID string, desiredS
 		return realSizeGiB, fmt.Errorf("volume %q is still being modified to type %q", volumeID, options.VolumeType)
 	case options.Throughput != 0 && (volume.Throughput == nil || *volume.Throughput != options.Throughput):
 		return realSizeGiB, fmt.Errorf("volume %q is still being modified to throughput %d", volumeID, options.Throughput)
+	case options.TrimOnAttach != "" && !strings.EqualFold(string(volume.TrimOnAttach), options.TrimOnAttach):
+		return realSizeGiB, fmt.Errorf("volume %q is still being modified to TrimOnAttach %q", volumeID, options.TrimOnAttach)
 	}
 
 	return realSizeGiB, nil
@@ -2936,6 +3098,10 @@ func needsVolumeModification(volume types.Volume, newSizeGiB int32, req *ModifyD
 		needsModification = true
 	}
 
+	if req.TrimOnAttach != "" && !strings.EqualFold(string(volume.TrimOnAttach), req.TrimOnAttach) {
+		needsModification = true
+	}
+
 	return needsModification
 }
 
@@ -3065,7 +3231,7 @@ func capIOPS(volumeType string, requestedCapacityGiB int32, requestedIops int32,
 
 // Gets IOPS limits for a specific volume type in a specific Zone and caches it. If the limits are cached, simply return limits.
 func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams getVolumeLimitsParams) (iopsLimits iopsLimits) {
-	cacheKey := fmt.Sprintf("%s|%s|%s|%s", volumeType, azParams.availabilityZone, azParams.availabilityZoneId, azParams.outpostArn)
+	cacheKey := getVolumeLimitsCacheKey(volumeType, azParams)
 	if value, ok := c.latestIOPSLimits.Get(cacheKey); ok {
 		return *value
 	}
@@ -3098,6 +3264,7 @@ func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams
 	if azParams.outpostArn != "" {
 		dryRunRequestInput.OutpostArn = aws.String(azParams.outpostArn)
 	}
+	setMultiAZConfiguration(dryRunRequestInput, azParams.configurationType, azParams.standbyZones)
 
 	volType := strings.ToLower(string(dryRunRequestInput.VolumeType))
 	_, err := c.ec2.CreateVolume(ctx, dryRunRequestInput, func(o *ec2.Options) {
@@ -3120,9 +3287,9 @@ func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams
 		switch volType {
 		case VolumeTypeIO1:
 			iopsLimits.maxIops = io1FallbackMaxIOPS
-		case VolumeTypeIO2:
+		case VolumeTypeIO2, VolumeTypeIO2A:
 			iopsLimits.maxIops = io2FallbackMaxIOPS
-		case VolumeTypeGP3:
+		case VolumeTypeGP3, VolumeTypeGP3A:
 			iopsLimits.maxIops = gp3FallbackMaxIOPS
 		}
 	}
@@ -3132,11 +3299,14 @@ func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams
 	case VolumeTypeIO1:
 		iopsLimits.minIops = io1MinTotalIOPS
 		iopsLimits.maxIopsPerGb = io1MaxIOPSPerGB
-	case VolumeTypeIO2:
+	case VolumeTypeIO2, VolumeTypeIO2A:
 		iopsLimits.minIops = io2MinTotalIOPS
 		iopsLimits.maxIopsPerGb = io2MaxIOPSPerGB
 	case VolumeTypeGP3:
 		iopsLimits.minIops = gp3MinTotalIOPS
+		iopsLimits.maxIopsPerGb = gp3MaxIOPSPerGB
+	case VolumeTypeGP3A:
+		iopsLimits.minIops = gp3aMinTotalIOPS
 		iopsLimits.maxIopsPerGb = gp3MaxIOPSPerGB
 	default:
 		klog.V(5).InfoS("[Debug] No known limits for volume type, not performing capping", "volumeType", volumeType)
@@ -3147,6 +3317,19 @@ func (c *cloud) getVolumeLimits(ctx context.Context, volumeType string, azParams
 	}
 
 	return iopsLimits
+}
+
+func getVolumeLimitsCacheKey(volumeType string, params getVolumeLimitsParams) string {
+	key := fmt.Sprintf("%s|%s|%s|%s", volumeType, params.availabilityZone, params.availabilityZoneId, params.outpostArn)
+	if params.configurationType == nil {
+		return key
+	}
+
+	standbyZones := make([]string, 0, len(params.standbyZones))
+	for _, zone := range params.standbyZones {
+		standbyZones = append(standbyZones, zone.Name+"="+zone.ID)
+	}
+	return key + "|" + string(*params.configurationType) + "|" + strings.Join(standbyZones, ",")
 }
 
 // Get what the maxIops is from DryRun error message.
@@ -3172,4 +3355,381 @@ func extractMaxIOPSFromError(errorMsg string, volumeType string) (int32, error) 
 	}
 
 	return 0, fmt.Errorf("error getting IOPS limit, defaulting to hardcoded values for volume type %s", volumeType)
+}
+
+func (c *cloud) failoverIfNeeded(ctx context.Context, volume *types.Volume, instance *types.Instance) error {
+	volumeID := aws.ToString(volume.VolumeId)
+	if instance == nil || instance.Placement == nil {
+		return fmt.Errorf("could not determine availability zone of target instance for volume %q", volumeID)
+	}
+	nodeAZ := aws.ToString(instance.Placement.AvailabilityZone)
+	volumeAZ := aws.ToString(volume.AvailabilityZone)
+	if volumeAZ == nodeAZ {
+		return nil
+	}
+	klog.V(4).InfoS("AttachDisk: MAZ volume failover required", "volumeID", volumeID, "currentPrimaryAZ", volumeAZ, "targetAZ", nodeAZ)
+	if err := c.failoverVolume(ctx, volume, nodeAZ); err != nil {
+		return fmt.Errorf("could not failover volume %q to AZ %q before attach: %w", volumeID, nodeAZ, err)
+	}
+	klog.V(4).InfoS("AttachDisk: MAZ volume failover completed", "volumeID", volumeID, "newPrimaryAZ", nodeAZ)
+	return nil
+}
+
+func (c *cloud) failoverVolume(ctx context.Context, volume *types.Volume, targetAZ string) error {
+	volumeID := aws.ToString(volume.VolumeId)
+	sourceAZ := aws.ToString(volume.AvailabilityZone)
+
+	if !isVolumeStandbyAvailabilityZone(volume, targetAZ) {
+		return fmt.Errorf("%w: AZ %s is not a standby AZ for volume %s", ErrInvalidArgument, targetAZ, volumeID)
+	}
+
+	input := &ec2.FailoverVolumesInput{
+		VolumeId:                     aws.String(volumeID),
+		SourceActiveAvailabilityZone: aws.String(sourceAZ),
+	}
+
+	_, err := c.ec2.FailoverVolumes(ctx, input, func(o *ec2.Options) {
+		o.Retryer = c.rm.failoverVolumeRetryer
+	})
+	if err != nil {
+		incorrectState := isAWSErrorIncorrectState(err)
+		if _, ok := errors.AsType[smithy.APIError](err); !ok || incorrectState {
+			backoff := c.vwp.failoverBackoff
+			if incorrectState {
+				backoff = c.vwp.failoverIncorrectStateBackoff
+			}
+			waitErr := c.waitForVolumeAvailabilityZone(ctx, volumeID, targetAZ, backoff)
+			if waitErr == nil {
+				return nil
+			}
+			if incorrectState && wait.Interrupted(waitErr) &&
+				!errors.Is(waitErr, context.Canceled) &&
+				!errors.Is(waitErr, context.DeadlineExceeded) {
+				return fmt.Errorf("could not failover volume %s to AZ %s: %w", volumeID, targetAZ, err)
+			}
+			return fmt.Errorf("could not confirm failover of volume %s to AZ %s after API error %w: %w", volumeID, targetAZ, err, waitErr)
+		}
+		if active, describeErr := c.volumeInAvailabilityZone(ctx, volumeID, targetAZ); describeErr == nil && active {
+			return nil
+		}
+		if isAWSErrorVolumeNotFound(err) {
+			return fmt.Errorf("%w: volume %q", ErrNotFound, volumeID)
+		}
+		if isAWSErrorInvalidParameter(err) {
+			return fmt.Errorf("%w: could not failover volume %s to AZ %s: %w", ErrInvalidArgument, volumeID, targetAZ, err)
+		}
+		return fmt.Errorf("could not failover volume %s to AZ %s: %w", volumeID, targetAZ, err)
+	}
+
+	if err := c.waitForVolumeAvailabilityZone(ctx, volumeID, targetAZ, c.vwp.failoverBackoff); err != nil {
+		return fmt.Errorf("failed waiting for failover of volume %s to AZ %s: %w", volumeID, targetAZ, err)
+	}
+
+	return nil
+}
+
+func isVolumeStandbyAvailabilityZone(volume *types.Volume, targetAZ string) bool {
+	for _, standby := range volume.MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones {
+		if aws.ToString(standby.AvailabilityZone) == targetAZ {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *cloud) waitForVolumeAvailabilityZone(ctx context.Context, volumeID, targetAZ string, backoff wait.Backoff) error {
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+		active, err := c.volumeInAvailabilityZone(ctx, volumeID, targetAZ)
+		if err == nil {
+			lastErr = nil
+			return active, nil
+		}
+		if errors.Is(err, ErrNotFound) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, err
+		}
+		if !isRetryableDescribeError(err) {
+			return false, err
+		}
+		lastErr = err
+		return false, nil
+	})
+	if err != nil && lastErr != nil {
+		return fmt.Errorf("%w: last DescribeVolumes error: %w", err, lastErr)
+	}
+	return err
+}
+
+func isRetryableDescribeError(err error) bool {
+	apiErr, ok := errors.AsType[smithy.APIError](err)
+	if !ok {
+		return true
+	}
+	if apiErr.ErrorFault() == smithy.FaultServer {
+		return true
+	}
+	if _, ok := retry.DefaultRetryableErrorCodes[apiErr.ErrorCode()]; ok {
+		return true
+	}
+	_, ok = retry.DefaultThrottleErrorCodes[apiErr.ErrorCode()]
+	return ok
+}
+
+func (c *cloud) volumeInAvailabilityZone(ctx context.Context, volumeID, targetAZ string) (bool, error) {
+	volume, err := c.getVolume(ctx, &ec2.DescribeVolumesInput{
+		VolumeIds: []string{volumeID},
+	})
+	if err != nil {
+		if isAWSErrorVolumeNotFound(err) {
+			return false, fmt.Errorf("%w: volume %q", ErrNotFound, volumeID)
+		}
+		return false, err
+	}
+	return aws.ToString(volume.AvailabilityZone) == targetAZ, nil
+}
+
+func availabilityZonesMatch(firstAZ, firstAZID, secondAZ, secondAZID string) bool {
+	if firstAZ != "" && secondAZ != "" && firstAZ != secondAZ {
+		return false
+	}
+	if firstAZID != "" && secondAZID != "" && firstAZID != secondAZID {
+		return false
+	}
+	return (firstAZ != "" && firstAZ == secondAZ) || (firstAZID != "" && firstAZID == secondAZID)
+}
+
+func availabilityZoneLabel(az, azID string) string {
+	if az != "" {
+		return az
+	}
+	return azID
+}
+
+func (c *cloud) selectStandbyZones(ctx context.Context, volumeName string, primaryZone AvailabilityZone, topologyZones []AvailabilityZone, standbyZoneCount int) (multiAZZoneSelection, error) {
+	if standbyZoneCount < 1 {
+		return multiAZZoneSelection{primary: primaryZone}, nil
+	}
+
+	var err error
+	primaryZone, topologyZones, err = c.normalizeMixedAvailabilityZones(ctx, primaryZone, topologyZones)
+	if err != nil {
+		return multiAZZoneSelection{}, fmt.Errorf("%w: %w", ErrStandbyZoneSelection, err)
+	}
+
+	candidates := make([]AvailabilityZone, 0, len(topologyZones))
+	for _, zone := range topologyZones {
+		if zone.Name == "" && zone.ID == "" {
+			continue
+		}
+		if availabilityZonesMatch(zone.Name, zone.ID, primaryZone.Name, primaryZone.ID) ||
+			slices.ContainsFunc(candidates, func(existing AvailabilityZone) bool {
+				return availabilityZonesMatch(zone.Name, zone.ID, existing.Name, existing.ID)
+			}) {
+			continue
+		}
+		candidates = append(candidates, zone)
+	}
+	if cached, ok := c.selectedStandbyZones.Get(volumeName); ok {
+		_, cachedStandbys, err := c.normalizeMixedAvailabilityZones(ctx, primaryZone, slices.Clone(*cached))
+		if err != nil {
+			return multiAZZoneSelection{}, fmt.Errorf("%w: %w", ErrStandbyZoneSelection, err)
+		}
+		valid := len(cachedStandbys) == standbyZoneCount
+		for _, cachedZone := range cachedStandbys {
+			if !slices.ContainsFunc(candidates, func(candidate AvailabilityZone) bool {
+				return availabilityZonesMatch(cachedZone.Name, cachedZone.ID, candidate.Name, candidate.ID)
+			}) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return multiAZZoneSelection{
+				primary:      primaryZone,
+				standbyZones: cachedStandbys,
+			}, nil
+		}
+		c.selectedStandbyZones.Remove(volumeName)
+	}
+	if len(candidates) < standbyZoneCount {
+		return multiAZZoneSelection{}, fmt.Errorf("%w: need %d, found %d", ErrNotEnoughStandbyZones, standbyZoneCount, len(candidates))
+	}
+	if len(candidates) > standbyZoneCount {
+		// Select the legal standby zones with the lowest inter-AZ latency.
+		latencies, err := c.getInterAZLatency(ctx, primaryZone, candidates)
+		if err != nil {
+			return multiAZZoneSelection{}, fmt.Errorf("%w: %w", ErrStandbyZoneSelection, err)
+		}
+		sort.Slice(candidates, func(i, j int) bool {
+			if latencies[candidates[i]] == latencies[candidates[j]] {
+				return availabilityZoneLabel(candidates[i].Name, candidates[i].ID) < availabilityZoneLabel(candidates[j].Name, candidates[j].ID)
+			}
+			return latencies[candidates[i]] < latencies[candidates[j]]
+		})
+	}
+
+	selected := slices.Clone(candidates[:standbyZoneCount])
+	sort.Slice(selected, func(i, j int) bool {
+		return availabilityZoneLabel(selected[i].Name, selected[i].ID) < availabilityZoneLabel(selected[j].Name, selected[j].ID)
+	})
+	selection := multiAZZoneSelection{
+		primary:      primaryZone,
+		standbyZones: selected,
+	}
+	cached := slices.Clone(selected)
+	c.selectedStandbyZones.Set(volumeName, &cached)
+	return selection, nil
+}
+
+func (c *cloud) normalizeMixedAvailabilityZones(ctx context.Context, primaryZone AvailabilityZone, topologyZones []AvailabilityZone) (AvailabilityZone, []AvailabilityZone, error) {
+	hasNameOnly := primaryZone.Name != "" && primaryZone.ID == ""
+	hasIDOnly := primaryZone.ID != "" && primaryZone.Name == ""
+	for _, zone := range topologyZones {
+		hasNameOnly = hasNameOnly || zone.Name != "" && zone.ID == ""
+		hasIDOnly = hasIDOnly || zone.ID != "" && zone.Name == ""
+	}
+	if !hasNameOnly || !hasIDOnly {
+		return primaryZone, topologyZones, nil
+	}
+
+	zones := append([]AvailabilityZone{primaryZone}, topologyZones...)
+	ids, err := c.availabilityZoneIDs(ctx, zones)
+	if err != nil {
+		return AvailabilityZone{}, nil, err
+	}
+
+	if primaryZone.Name != "" && primaryZone.ID == "" {
+		primaryZone = AvailabilityZone{ID: ids[primaryZone]}
+	}
+	normalizedTopology := make([]AvailabilityZone, len(topologyZones))
+	for i, zone := range topologyZones {
+		normalizedTopology[i] = zone
+		if zone.Name != "" && zone.ID == "" {
+			normalizedTopology[i] = AvailabilityZone{ID: ids[zone]}
+		}
+	}
+	return primaryZone, normalizedTopology, nil
+}
+
+func (c *cloud) getInterAZLatency(ctx context.Context, sourceAZ AvailabilityZone, destinationAZs []AvailabilityZone) (map[AvailabilityZone]float32, error) {
+	zones := append([]AvailabilityZone{sourceAZ}, destinationAZs...)
+	zoneIDs, err := c.availabilityZoneIDs(ctx, zones)
+	if err != nil {
+		return nil, err
+	}
+
+	queries := make([]types.DataQuery, 0, len(destinationAZs))
+	destinations := make(map[string]AvailabilityZone, len(destinationAZs))
+	for i, destAZ := range destinationAZs {
+		id := strconv.Itoa(i)
+		destinations[id] = destAZ
+		queries = append(queries, types.DataQuery{
+			Id:          aws.String(id),
+			Source:      aws.String(zoneIDs[sourceAZ]),
+			Destination: aws.String(zoneIDs[destAZ]),
+			Metric:      types.MetricTypeAggregateLatency,
+			Period:      types.PeriodTypeFiveMinutes,
+			Statistic:   types.StatisticTypeP50,
+		})
+	}
+
+	endTime := time.Now().UTC().Truncate(5 * time.Minute)
+	startTime := endTime.Add(-30 * time.Minute)
+	input := &ec2.GetAwsNetworkPerformanceDataInput{
+		DataQueries: queries,
+		StartTime:   &startTime,
+		EndTime:     &endTime,
+	}
+
+	var responses []types.DataResponse
+	paginator := ec2.NewGetAwsNetworkPerformanceDataPaginator(c.ec2, input, func(options *ec2.GetAwsNetworkPerformanceDataPaginatorOptions) {
+		options.StopOnDuplicateToken = true
+	})
+	for paginator.HasMorePages() {
+		output, err := paginator.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("could not get network performance data: %w", err)
+		}
+		responses = append(responses, output.DataResponses...)
+	}
+
+	result := make(map[AvailabilityZone]float32, len(destinationAZs))
+	for _, resp := range responses {
+		destination, ok := destinations[aws.ToString(resp.Id)]
+		if !ok {
+			continue
+		}
+		var latest *types.MetricPoint
+		for i := range resp.MetricPoints {
+			point := &resp.MetricPoints[i]
+			if point.Value == nil {
+				continue
+			}
+			if latest == nil || point.EndDate != nil && (latest.EndDate == nil || point.EndDate.After(*latest.EndDate)) {
+				latest = point
+			}
+		}
+		if latest != nil {
+			result[destination] = *latest.Value
+		}
+	}
+	if len(result) != len(destinationAZs) {
+		missing := make([]string, 0, len(destinationAZs)-len(result))
+		for _, zone := range destinationAZs {
+			if _, ok := result[zone]; !ok {
+				missing = append(missing, availabilityZoneLabel(zone.Name, zone.ID))
+			}
+		}
+		slices.Sort(missing)
+		return nil, fmt.Errorf("network performance response has no latency for availability zones: %s", strings.Join(missing, ", "))
+	}
+	return result, nil
+}
+
+func (c *cloud) availabilityZoneIDs(ctx context.Context, zones []AvailabilityZone) (map[AvailabilityZone]string, error) {
+	ids := make(map[AvailabilityZone]string, len(zones))
+	names := make([]string, 0, len(zones))
+	seenNames := make(map[string]struct{}, len(zones))
+	for _, zone := range zones {
+		if zone.ID != "" {
+			ids[zone] = zone.ID
+			continue
+		}
+		if zone.Name == "" {
+			return nil, errors.New("availability zone has no name or ID")
+		}
+		if _, ok := seenNames[zone.Name]; !ok {
+			seenNames[zone.Name] = struct{}{}
+			names = append(names, zone.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ids, nil
+	}
+
+	output, err := c.ec2.DescribeAvailabilityZones(ctx, &ec2.DescribeAvailabilityZonesInput{ZoneNames: names})
+	if err != nil {
+		return nil, fmt.Errorf("could not resolve availability zone names: %w", err)
+	}
+	if output == nil {
+		return nil, errors.New("availability zone response is empty")
+	}
+
+	idsByName := make(map[string]string, len(output.AvailabilityZones))
+	for _, zone := range output.AvailabilityZones {
+		if zone.ZoneId != nil && zone.ZoneName != nil {
+			idsByName[*zone.ZoneName] = *zone.ZoneId
+		}
+	}
+	for _, zone := range zones {
+		if zone.ID != "" {
+			continue
+		}
+		id := idsByName[zone.Name]
+		if id == "" {
+			return nil, fmt.Errorf("could not resolve availability zone name %q", zone.Name)
+		}
+		ids[zone] = id
+	}
+	return ids, nil
 }

@@ -48,11 +48,16 @@ const (
 	metricExceededTP      = namespace + "exceeded_tp_seconds_total"
 	metricEC2ExceededIOPS = namespace + "ec2_exceeded_iops_seconds_total"
 	metricEC2ExceededTP   = namespace + "ec2_exceeded_tp_seconds_total"
+	metricTrimOps         = namespace + "trim_ops_total"
 	nvmeCollectorScrapes  = namespace + "nvme_collector_scrapes_total"
 	nvmeCollectorErrors   = namespace + "nvme_collector_errors_total"
 
 	// Gauge metrics.
 	metricVolumeQueueLength = namespace + "volume_queue_length"
+	metricVolumeHealth      = namespace + "volume_health"
+
+	metricVolumeFailoverReadiness    = namespace + "volume_failover_readiness"
+	metricVolumeReplicationDataState = namespace + "volume_replication_data_state"
 
 	// Histogram metrics.
 	metricReadLatency     = namespace + "read_io_latency_seconds"
@@ -61,9 +66,31 @@ const (
 
 	// Conversion factor.
 	microsecondsInSeconds = 1e6
+
+	ebsStatsLogPageID  = 0xD0
+	ebsHealthLogPageID = 0xD1
+
+	ebsMagic = 0x3C23B510
+
+	nvmeIoctlAdminCmd    = 0xC0484E41
+	nvmeGetLogPageOpcode = 0x02
+
+	nvmeStatusCodeMask      = 0xFF
+	nvmeStatusCodeTypeMask  = 0x7
+	nvmeStatusCodeTypeShift = 8
+
+	nvmeSCTCommandSpecific = 0x1
+	nvmeSCInvalidLogPage   = 0x09
+
+	ebsStatsLogPageNUMD = 1024
+
+	volumeHealthMask     = 0x1
+	ebsHealthLogPageSize = 12
+	ebsHealthLogPageNUMD = ebsHealthLogPageSize/4 - 1
 )
 
-// EBSMetrics represents the parsed metrics from the NVMe log page.
+// EBSMetrics represents the parsed metrics from the NVMe 0xD0 stats log page.
+// Blank (_) fields are reserved bytes in the log page.
 type EBSMetrics struct {
 	EBSMagic              uint64
 	ReadOps               uint64
@@ -77,9 +104,23 @@ type EBSMetrics struct {
 	EC2IOPSExceeded       uint64
 	EC2ThroughputExceeded uint64
 	QueueLength           uint64
-	ReservedArea          [416]byte
+	VolumeHealth          uint8
+	_                     [31]byte
+	TrimOps               uint64
+	_                     [376]byte
 	ReadLatency           Histogram
 	WriteLatency          Histogram
+}
+
+type mazHealthLogPage struct {
+	Magic   uint32
+	Version uint32
+	Status  uint8
+}
+
+type mazHealth struct {
+	FailoverReadiness    uint8
+	ReplicationDataState uint8
 }
 
 type Histogram struct {
@@ -125,8 +166,9 @@ type NVMECollector struct {
 }
 
 var (
-	ErrInvalidEBSMagic = errors.New("invalid EBS magic number")
-	ErrParseLogPage    = errors.New("failed to parse log page")
+	ErrInvalidEBSMagic              = errors.New("invalid EBS magic number")
+	errUnsupportedEBSLogPageVersion = errors.New("unsupported EBS log page version")
+	ErrParseLogPage                 = errors.New("failed to parse log page")
 )
 
 // NewNVMECollector creates a new instance of NVMECollector.
@@ -146,9 +188,14 @@ func NewNVMECollector(path, instanceID string) *NVMECollector {
 			metricExceededTP:        prometheus.NewDesc(metricExceededTP, "The total time, in seconds, that throughput demand exceeded the volume's provisioned throughput performance.", variableLabels, constLabels),
 			metricEC2ExceededIOPS:   prometheus.NewDesc(metricEC2ExceededIOPS, "The total time, in seconds, that the EBS volume exceeded the attached Amazon EC2 instance's maximum IOPS performance.", variableLabels, constLabels),
 			metricEC2ExceededTP:     prometheus.NewDesc(metricEC2ExceededTP, "The total time, in seconds, that the EBS volume exceeded the attached Amazon EC2 instance's maximum throughput performance.", variableLabels, constLabels),
+			metricTrimOps:           prometheus.NewDesc(metricTrimOps, "The total number of completed TRIM operations.", variableLabels, constLabels),
 			metricVolumeQueueLength: prometheus.NewDesc(metricVolumeQueueLength, "The number of read and write operations waiting to be completed.", variableLabels, constLabels),
+			metricVolumeHealth:      prometheus.NewDesc(metricVolumeHealth, "The EBS volume health value: 0 is healthy and 1 is unhealthy. Reported only for Multi-AZ volumes.", variableLabels, constLabels),
 			metricReadLatency:       prometheus.NewDesc(metricReadLatency, "The number of read operations completed within each latency bin, in seconds.", variableLabels, constLabels),
 			metricWriteLatency:      prometheus.NewDesc(metricWriteLatency, "The number of write operations completed within each latency bin, in seconds.", variableLabels, constLabels),
+
+			metricVolumeFailoverReadiness:    prometheus.NewDesc(metricVolumeFailoverReadiness, "The EBS VolumeFailoverReadiness value: 0 is ready and 1 is not ready. Reported only for Multi-AZ volumes.", variableLabels, constLabels),
+			metricVolumeReplicationDataState: prometheus.NewDesc(metricVolumeReplicationDataState, "The EBS VolumeReplicationDataState value: 0 is in sync, 1 is catching up, and 2 is out of sync. Reported only for Multi-AZ volumes.", variableLabels, constLabels),
 		},
 		// Clean CSI mount point path to normalize path
 		// Add trailing slash back that Clean prunes
@@ -244,7 +291,19 @@ func (c *NVMECollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricExceededTP], prometheus.CounterValue, float64(metrics.EBSThroughputExceeded)/microsecondsInSeconds, volumeID)
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricEC2ExceededIOPS], prometheus.CounterValue, float64(metrics.EC2IOPSExceeded)/microsecondsInSeconds, volumeID)
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricEC2ExceededTP], prometheus.CounterValue, float64(metrics.EC2ThroughputExceeded)/microsecondsInSeconds, volumeID)
+		ch <- prometheus.MustNewConstMetric(c.metrics[metricTrimOps], prometheus.CounterValue, float64(metrics.TrimOps), volumeID)
 		ch <- prometheus.MustNewConstMetric(c.metrics[metricVolumeQueueLength], prometheus.GaugeValue, float64(metrics.QueueLength), volumeID)
+
+		health, ok, err := collectMAZHealth(devicePath)
+		switch {
+		case err != nil:
+			klog.Errorf("Error collecting Multi-AZ health for device %s: %v", devicePath, err)
+			c.scrapeErrorsTotal.Inc()
+		case ok:
+			ch <- prometheus.MustNewConstMetric(c.metrics[metricVolumeHealth], prometheus.GaugeValue, float64(metrics.VolumeHealth), volumeID)
+			ch <- prometheus.MustNewConstMetric(c.metrics[metricVolumeFailoverReadiness], prometheus.GaugeValue, float64(health.FailoverReadiness), volumeID)
+			ch <- prometheus.MustNewConstMetric(c.metrics[metricVolumeReplicationDataState], prometheus.GaugeValue, float64(health.ReplicationDataState), volumeID)
+		}
 
 		// Read Latency Histogram
 		readCount, readBuckets := convertHistogram(metrics.ReadLatency)
@@ -281,27 +340,38 @@ func convertHistogram(hist Histogram) (uint64, map[float64]uint64) {
 	return count, buckets
 }
 
-// getNVMEMetrics retrieves NVMe metrics by reading the log page from the NVMe device at the given path.
+// getNVMEMetrics reads the EBS 0xD0 stats log page from the NVMe device at the given path.
 func getNVMEMetrics(devicePath string) ([]byte, error) {
 	bufferLen := binary.Size(EBSMetrics{})
+	data, status, err := readLogPage(devicePath, ebsStatsLogPageID, ebsStatsLogPageNUMD, bufferLen)
+	if err != nil {
+		return nil, fmt.Errorf("getNVMEMetrics: %w", err)
+	}
+	if status != 0 {
+		return nil, fmt.Errorf("getNVMEMetrics: ioctl command failed with status %d", status)
+	}
+	return data, nil
+}
+
+func readLogPage(devicePath string, logPageID, numd uint32, bufferLen int) ([]byte, uintptr, error) {
 	if bufferLen > math.MaxUint32 || bufferLen <= 0 {
-		return nil, fmt.Errorf("getNVMEMetrics: invalid buffer size: %d", bufferLen)
+		return nil, 0, fmt.Errorf("invalid buffer size: %d", bufferLen)
 	}
 
-	// Allocate before opening the device so we hold it open for as little time as possible
+	// Allocate before opening the device to keep it open for less time.
 	data := make([]byte, bufferLen)
 	cmd := nvmePassthruCommand{
-		opcode:  0x02,
+		opcode:  nvmeGetLogPageOpcode,
 		addr:    uint64(uintptr(unsafe.Pointer(&data[0]))),
 		nsid:    1,
 		dataLen: uint32(bufferLen),
-		cdw10:   0xD0 | (1024 << 16),
+		cdw10:   logPageID | (numd << 16),
 	}
 
-	// Write handle is not needed to call ioctl on linux, thus open RDONLY
+	// NVMe ioctl does not require a write handle.
 	f, err := os.OpenFile(devicePath, os.O_RDONLY, 0)
 	if err != nil {
-		return nil, fmt.Errorf("getNVMEMetrics: error opening device: %w", err)
+		return nil, 0, fmt.Errorf("error opening device: %w", err)
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
@@ -309,18 +379,15 @@ func getNVMEMetrics(devicePath string) ([]byte, error) {
 		}
 	}()
 
-	status, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), 0xC0484E41, uintptr(unsafe.Pointer(&cmd)))
+	status, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), nvmeIoctlAdminCmd, uintptr(unsafe.Pointer(&cmd)))
 	if errno != 0 {
-		return nil, fmt.Errorf("getNVMEMetrics: ioctl error %w", errno)
-	}
-	if status != 0 {
-		return nil, fmt.Errorf("getNVMEMetrics: ioctl command failed with status %d", status)
+		return nil, 0, fmt.Errorf("ioctl error %w", errno)
 	}
 
-	return data, nil
+	return data, status, nil
 }
 
-// parseLogPage parses the binary data from an EBS log page into EBSMetrics.
+// parseLogPage parses the binary data from an EBS 0xD0 log page into EBSMetrics.
 func parseLogPage(data []byte) (EBSMetrics, error) {
 	var metrics EBSMetrics
 	reader := bytes.NewReader(data)
@@ -329,11 +396,57 @@ func parseLogPage(data []byte) (EBSMetrics, error) {
 		return EBSMetrics{}, fmt.Errorf("%w: %w", ErrParseLogPage, err)
 	}
 
-	if metrics.EBSMagic != 0x3C23B510 {
+	if metrics.EBSMagic != ebsMagic {
 		return EBSMetrics{}, fmt.Errorf("%w: %x", ErrInvalidEBSMagic, metrics.EBSMagic)
 	}
 
+	metrics.VolumeHealth &= volumeHealthMask
 	return metrics, nil
+}
+
+func collectMAZHealth(devicePath string) (mazHealth, bool, error) {
+	data, status, err := readLogPage(devicePath, ebsHealthLogPageID, ebsHealthLogPageNUMD, ebsHealthLogPageSize)
+	if err != nil {
+		return mazHealth{}, false, fmt.Errorf("reading Multi-AZ health log page: %w", err)
+	}
+	if status != 0 {
+		if isInvalidLogPage(status) {
+			return mazHealth{}, false, nil
+		}
+		return mazHealth{}, false, fmt.Errorf("multi-AZ health log page returned NVMe status 0x%x", status)
+	}
+
+	health, err := parseMAZHealthLogPage(data)
+	if err != nil {
+		return mazHealth{}, false, fmt.Errorf("parsing Multi-AZ health log page: %w", err)
+	}
+	return health, true, nil
+}
+
+func isInvalidLogPage(status uintptr) bool {
+	sc := status & nvmeStatusCodeMask
+	sct := (status >> nvmeStatusCodeTypeShift) & nvmeStatusCodeTypeMask
+	return sct == nvmeSCTCommandSpecific && sc == nvmeSCInvalidLogPage
+}
+
+func parseMAZHealthLogPage(data []byte) (mazHealth, error) {
+	var page mazHealthLogPage
+	reader := bytes.NewReader(data)
+
+	if err := binary.Read(reader, binary.LittleEndian, &page); err != nil {
+		return mazHealth{}, fmt.Errorf("%w: %w", ErrParseLogPage, err)
+	}
+
+	if page.Magic != ebsMagic {
+		return mazHealth{}, fmt.Errorf("%w: %x", ErrInvalidEBSMagic, page.Magic)
+	}
+	if page.Version != 0 {
+		return mazHealth{}, fmt.Errorf("%w: %d", errUnsupportedEBSLogPageVersion, page.Version)
+	}
+	return mazHealth{
+		FailoverReadiness:    page.Status & 0x1,
+		ReplicationDataState: (page.Status >> 1) & 0x3,
+	}, nil
 }
 
 // getCSIManagedDevices returns a slice of unique device paths for NVMe devices mounted under the given path.

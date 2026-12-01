@@ -49,6 +49,8 @@ const (
 	TagSpec    = "tagSpecification"
 	TagDel     = "tagDeletion"
 	Encrypted  = "encrypted"
+
+	TrimOnAttach = "trimOnAttach"
 )
 
 var DefaultGeneratedVolumeMount = VolumeMountDetails{
@@ -193,6 +195,8 @@ type ExpectedParameters struct {
 	Throughput *int32
 	VolumeType *string
 	Encrypted  *bool
+
+	TrimOnAttach *string
 }
 
 func BuildExpectedParameters(params map[string]string, claimSize string) ExpectedParameters {
@@ -225,6 +229,10 @@ func BuildExpectedParameters(params map[string]string, claimSize string) Expecte
 
 	if _, ok := params[Encrypted]; ok {
 		expected.Encrypted = aws.Bool(true)
+	}
+
+	if trimOnAttach, ok := params[TrimOnAttach]; ok {
+		expected.TrimOnAttach = &trimOnAttach
 	}
 
 	return expected
@@ -271,6 +279,12 @@ func VerifyVolumeProperties(volumeID string, verification ExpectedParameters) {
 	if verification.Encrypted != nil && volume.Encrypted != nil {
 		if *volume.Encrypted != *verification.Encrypted {
 			framework.Failf("volume encryption mismatch: expected %t, got %t", *verification.Encrypted, *volume.Encrypted)
+		}
+	}
+
+	if verification.TrimOnAttach != nil {
+		if string(volume.TrimOnAttach) != *verification.TrimOnAttach {
+			framework.Failf("volume TrimOnAttach mismatch: expected %s, got %s", *verification.TrimOnAttach, volume.TrimOnAttach)
 		}
 	}
 	framework.Logf("Volume %s verified successfully", volumeID)

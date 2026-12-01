@@ -56,9 +56,13 @@ func TestNewNVMECollector(t *testing.T) {
 		metricExceededTP,
 		metricExceededIOPS,
 		metricExceededTP,
+		metricTrimOps,
 		metricVolumeQueueLength,
 		metricReadLatency,
 		metricWriteLatency,
+		metricVolumeHealth,
+		metricVolumeFailoverReadiness,
+		metricVolumeReplicationDataState,
 	}
 
 	for _, metricName := range expectedMetrics {
@@ -129,6 +133,8 @@ func TestParseLogPage(t *testing.T) {
 					TotalWriteTime:        6000,
 					EBSIOPSExceeded:       10,
 					EBSThroughputExceeded: 20,
+					TrimOps:               30,
+					VolumeHealth:          0xFF,
 				}
 				buf := new(bytes.Buffer)
 				if err := binary.Write(buf, binary.LittleEndian, metrics); err != nil {
@@ -146,6 +152,8 @@ func TestParseLogPage(t *testing.T) {
 				TotalWriteTime:        6000,
 				EBSIOPSExceeded:       10,
 				EBSThroughputExceeded: 20,
+				TrimOps:               30,
+				VolumeHealth:          1,
 			},
 			wantErr: "",
 		},
@@ -207,6 +215,12 @@ func TestParseLogPage(t *testing.T) {
 			}
 			if got.WriteBytes != tt.want.WriteBytes {
 				t.Errorf("parseLogPage() WriteBytes = %v, want %v", got.WriteBytes, tt.want.WriteBytes)
+			}
+			if got.TrimOps != tt.want.TrimOps {
+				t.Errorf("parseLogPage() TrimOps = %v, want %v", got.TrimOps, tt.want.TrimOps)
+			}
+			if got.VolumeHealth != tt.want.VolumeHealth {
+				t.Errorf("parseLogPage() VolumeHealth = %v, want %v", got.VolumeHealth, tt.want.VolumeHealth)
 			}
 		})
 	}
@@ -325,6 +339,125 @@ func TestMapDevicePathsToVolumeIDs(t *testing.T) {
 
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("mapDevicePathsToVolumeIDs() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseMAZHealthLogPage(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    []byte
+		want    mazHealth
+		wantErr string
+	}{
+		{
+			name: "wire fields",
+			data: []byte{0x10, 0xB5, 0x23, 0x3C, 0, 0, 0, 0, 0x05, 0, 0, 0},
+			want: mazHealth{
+				FailoverReadiness:    1,
+				ReplicationDataState: 2,
+			},
+		},
+		{
+			name: "guest sample",
+			data: []byte{0x10, 0xB5, 0x23, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0},
+		},
+		{
+			name: "reserved bits ignored",
+			data: []byte{0x10, 0xB5, 0x23, 0x3C, 0, 0, 0, 0, 0xFF, 0, 0, 0},
+			want: mazHealth{
+				FailoverReadiness:    1,
+				ReplicationDataState: 3,
+			},
+		},
+		{
+			name:    "invalid magic",
+			data:    []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+			wantErr: ErrInvalidEBSMagic.Error(),
+		},
+		{
+			name:    "unsupported version",
+			data:    []byte{0x10, 0xB5, 0x23, 0x3C, 1, 0, 0, 0, 0, 0, 0, 0},
+			wantErr: errUnsupportedEBSLogPageVersion.Error(),
+		},
+		{
+			name:    "short record",
+			data:    []byte{0x10, 0xB5},
+			wantErr: ErrParseLogPage.Error(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseMAZHealthLogPage(tt.data)
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("parseMAZHealthLogPage() error = %v, wantErr %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseMAZHealthLogPage() unexpected error = %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("parseMAZHealthLogPage() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMAZHealthSize(t *testing.T) {
+	const wantSize = 9
+	if got := binary.Size(mazHealthLogPage{}); got != wantSize {
+		t.Errorf("binary.Size(mazHealthLogPage{}) = %d, want %d", got, wantSize)
+	}
+	if ebsHealthLogPageSize != 12 {
+		t.Errorf("ebsHealthLogPageSize = %d, want 12", ebsHealthLogPageSize)
+	}
+	if ebsHealthLogPageNUMD != 2 {
+		t.Errorf("ebsHealthLogPageNUMD = %d, want 2", ebsHealthLogPageNUMD)
+	}
+}
+
+func TestIsInvalidLogPage(t *testing.T) {
+	tests := []struct {
+		name   string
+		status uintptr
+		want   bool
+	}{
+		{
+			name:   "invalid log page (single-AZ volume)",
+			status: 0x2109,
+			want:   true,
+		},
+		{
+			name:   "generic internal error (broken Multi-AZ volume)",
+			status: 0x2004,
+			want:   false,
+		},
+		{
+			name:   "success is not invalid log page",
+			status: 0x0,
+			want:   false,
+		},
+		{
+			name:   "SC 0x09 under generic SCT is not invalid log page",
+			status: 0x0009,
+			want:   false,
+		},
+		{
+			name:   "command-specific SCT with different SC",
+			status: 0x210A,
+			want:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isInvalidLogPage(tt.status); got != tt.want {
+				t.Errorf("isInvalidLogPage(0x%x) = %v, want %v", tt.status, got, tt.want)
 			}
 		})
 	}

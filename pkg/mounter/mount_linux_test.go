@@ -19,9 +19,13 @@ limitations under the License.
 package mounter
 
 import (
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -243,5 +247,77 @@ func TestVerifyVolumeSerialMatch(t *testing.T) {
 				require.NoError(t, result)
 			}
 		})
+	}
+}
+
+func TestTrim(t *testing.T) {
+	testCases := []struct {
+		name           string
+		output         string
+		err            error
+		expectedOutput string
+		expectErr      bool
+	}{
+		{
+			name:           "trimmed",
+			output:         "/mnt: 1 GiB (1073741824 bytes) trimmed\n",
+			expectedOutput: "1 GiB (1073741824 bytes) trimmed",
+		},
+		{
+			name: "device does not support TRIM",
+		},
+		{
+			name:      "fstrim failed",
+			output:    "fstrim: /mnt: FITRIM ioctl failed: Input/output error\n",
+			err:       fakeexec.FakeExitError{Status: 1},
+			expectErr: true,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fcmd := fakeexec.FakeCmd{
+				CombinedOutputScript: []fakeexec.FakeAction{
+					func() ([]byte, []byte, error) { return []byte(tc.output), nil, tc.err },
+				},
+			}
+			fexec := fakeexec.FakeExec{
+				CommandScript: []fakeexec.FakeCommandAction{
+					func(cmd string, args ...string) utilexec.Cmd { return fakeexec.InitFakeCmd(&fcmd, cmd, args...) },
+				},
+			}
+			m := NodeMounter{&mount.SafeFormatAndMount{Interface: mount.New(""), Exec: &fexec}}
+
+			output, err := m.Trim(t.Context(), "/mnt")
+			if tc.expectErr != (err != nil) {
+				t.Fatalf("Trim() error = %v, expectErr %v", err, tc.expectErr)
+			}
+			if output != tc.expectedOutput {
+				t.Errorf("Trim() output = %q, expected %q", output, tc.expectedOutput)
+			}
+			expectedArgv := []string{"fstrim", "--verbose", "--quiet-unsupported", "/mnt"}
+			if !slices.Equal(fcmd.Argv, expectedArgv) {
+				t.Errorf("Trim() ran %v, expected %v", fcmd.Argv, expectedArgv)
+			}
+		})
+	}
+}
+
+func TestTrimKillsFstrimWhenContextIsCanceled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fstrim"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	m := NodeMounter{&mount.SafeFormatAndMount{Interface: mount.New(""), Exec: utilexec.New()}}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := m.Trim(ctx, dir)
+	if err == nil {
+		t.Fatal("Trim() succeeded, expected an error")
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("Trim() returned after %v, expected it to kill fstrim when ctx ended", elapsed)
 	}
 }

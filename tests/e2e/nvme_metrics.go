@@ -124,6 +124,7 @@ var _ = Describe("[ebs-csi-e2e] [functional] NVMe Metrics", func() {
 			"aws_ebs_csi_exceeded_tp_seconds_total",
 			"aws_ebs_csi_ec2_exceeded_iops_seconds_total",
 			"aws_ebs_csi_ec2_exceeded_tp_seconds_total",
+			"aws_ebs_csi_trim_ops_total",
 			"aws_ebs_csi_nvme_collector_scrapes_total",
 			"aws_ebs_csi_nvme_collector_errors_total",
 			"aws_ebs_csi_volume_queue_length",

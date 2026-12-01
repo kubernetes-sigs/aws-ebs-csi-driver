@@ -84,6 +84,9 @@ func TestAddFlags(t *testing.T) {
 	if err := f.Set("csi-mount-point-prefix", "/var/lib/kubelet"); err != nil {
 		t.Errorf("error setting csi-mount-point-prefix: %v", err)
 	}
+	if err := f.Set("fstrim-interval", "0"); err != nil {
+		t.Errorf("error setting fstrim-interval: %v", err)
+	}
 
 	if o.Endpoint != "custom-endpoint" {
 		t.Errorf("unexpected Endpoint: got %s, want custom-endpoint", o.Endpoint)
@@ -126,6 +129,9 @@ func TestAddFlags(t *testing.T) {
 	}
 	if !o.EnableNodeLocalVolumes {
 		t.Error("unexpected EnableNodeLocalVolumes: got false, want true")
+	}
+	if o.FstrimInterval != 0 {
+		t.Errorf("unexpected FstrimInterval: got %v, want 0", o.FstrimInterval)
 	}
 }
 

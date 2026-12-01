@@ -37,18 +37,18 @@ func (m *MockCloud) EXPECT() *MockCloudMockRecorder {
 }
 
 // AttachDisk mocks base method.
-func (m *MockCloud) AttachDisk(ctx context.Context, volumeID, nodeID string) (string, error) {
+func (m *MockCloud) AttachDisk(ctx context.Context, volumeID, nodeID string, knownSingleAZ bool) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AttachDisk", ctx, volumeID, nodeID)
+	ret := m.ctrl.Call(m, "AttachDisk", ctx, volumeID, nodeID, knownSingleAZ)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // AttachDisk indicates an expected call of AttachDisk.
-func (mr *MockCloudMockRecorder) AttachDisk(ctx, volumeID, nodeID interface{}) *gomock.Call {
+func (mr *MockCloudMockRecorder) AttachDisk(ctx, volumeID, nodeID, knownSingleAZ interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AttachDisk", reflect.TypeOf((*MockCloud)(nil).AttachDisk), ctx, volumeID, nodeID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AttachDisk", reflect.TypeOf((*MockCloud)(nil).AttachDisk), ctx, volumeID, nodeID, knownSingleAZ)
 }
 
 // AvailabilityZones mocks base method.

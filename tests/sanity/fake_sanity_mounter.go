@@ -15,6 +15,7 @@
 package sanity
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -149,4 +150,8 @@ func (m *fakeMounter) Unmount(target string) error {
 
 func (m *fakeMounter) GetVolumeStats(volumePath string) (mounter.VolumeStats, error) {
 	return mounter.VolumeStats{}, nil
+}
+
+func (m *fakeMounter) Trim(ctx context.Context, target string) (string, error) {
+	return "", nil
 }

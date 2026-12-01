@@ -44,6 +44,8 @@ const (
 
 	ModificationKeyThroughput = "throughput"
 
+	ModificationKeyTrimOnAttach = "trimOnAttach"
+
 	ModificationAddTag = "tagSpecification"
 
 	ModificationDeleteTag = "tagDeletion"
@@ -114,6 +116,12 @@ func mergeModifyVolumeRequest(input modifyVolumeRequest, existing modifyVolumeRe
 		}
 		existing.modifyDiskOptions.VolumeType = input.modifyDiskOptions.VolumeType
 	}
+	if input.modifyDiskOptions.TrimOnAttach != "" {
+		if existing.modifyDiskOptions.TrimOnAttach != "" && input.modifyDiskOptions.TrimOnAttach != existing.modifyDiskOptions.TrimOnAttach {
+			return existing, fmt.Errorf("different TrimOnAttach was requested by a previous request. Current: %s, Requested: %s", existing.modifyDiskOptions.TrimOnAttach, input.modifyDiskOptions.TrimOnAttach)
+		}
+		existing.modifyDiskOptions.TrimOnAttach = input.modifyDiskOptions.TrimOnAttach
+	}
 	if len(input.modifyTagsOptions.TagsToAdd) > 0 || len(input.modifyTagsOptions.TagsToDelete) > 0 {
 		if (len(existing.modifyTagsOptions.TagsToAdd) > 0 || len(existing.modifyTagsOptions.TagsToDelete) > 0) && !(reflect.DeepEqual(input.modifyTagsOptions, existing.modifyTagsOptions)) {
 			return existing, fmt.Errorf("different tags were requested by a previous request. Current: %v, Requested: %v", existing.modifyTagsOptions, input.modifyTagsOptions)
@@ -148,7 +156,7 @@ func executeModifyVolumeRequest(c cloud.Cloud) func(string, modifyVolumeRequest)
 			return 0, err
 		}
 
-		if (req.modifyDiskOptions.IOPS != 0) || (req.modifyDiskOptions.Throughput != 0) || (req.modifyDiskOptions.VolumeType != "") || (req.newSize != 0) || (req.modifyDiskOptions.IOPSPerGB != 0) {
+		if (req.modifyDiskOptions.IOPS != 0) || (req.modifyDiskOptions.Throughput != 0) || (req.modifyDiskOptions.VolumeType != "") || (req.newSize != 0) || (req.modifyDiskOptions.IOPSPerGB != 0) || (req.modifyDiskOptions.TrimOnAttach != "") {
 			actualSizeGiB, err := c.ResizeOrModifyDisk(ctx, volumeID, req.newSize, &req.modifyDiskOptions)
 			if err != nil {
 				switch {
@@ -208,6 +216,8 @@ func parseModifyVolumeParameters(params map[string]string) (*modifyVolumeRequest
 			options.modifyDiskOptions.VolumeType = value
 		case ModificationKeyVolumeType:
 			options.modifyDiskOptions.VolumeType = value
+		case ModificationKeyTrimOnAttach:
+			options.modifyDiskOptions.TrimOnAttach = value
 		case IopsPerGBKey:
 			noValidationTags[cloud.IOPSPerGBKey] = value
 			iopsPerGb, err := strconv.ParseInt(value, 10, 32)

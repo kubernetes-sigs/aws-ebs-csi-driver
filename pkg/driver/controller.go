@@ -131,6 +131,7 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 		iops                     int32
 		throughput               int32
 		volumeInitializationRate int32
+		trimOnAttach             string
 		isEncrypted              *bool
 		kmsKeyID                 string
 		tagsToEvaluate           = make([]string, 0)
@@ -146,6 +147,7 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 		ext4ClusterSize             string
 		ext4EncryptionSupport       bool
 		blockAttachUntilInitialized bool
+		configurationType           *types.MultiAzConfigurationType
 	)
 
 	tProps := new(template.PVProps)
@@ -231,6 +233,14 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 			ext4EncryptionSupport = isTrue(value)
 		case BlockAttachUntilInitializedKey:
 			blockAttachUntilInitialized = isTrue(value)
+		case TrimOnAttachKey:
+			trimOnAttach = value
+		case ConfigurationTypeKey:
+			parsedConfigurationType := types.MultiAzConfigurationType(value)
+			if parsedConfigurationType != types.MultiAzConfigurationTypeMultiAz1 {
+				return nil, status.Errorf(codes.InvalidArgument, "The only supported configurationType is %s", types.MultiAzConfigurationTypeMultiAz1)
+			}
+			configurationType = &parsedConfigurationType
 		default:
 			if strings.HasPrefix(key, TagKeyPrefix) {
 				tagsToEvaluate = append(tagsToEvaluate, value)
@@ -267,6 +277,8 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 			volumeType = value
 		case VolumeTypeKey:
 			volumeType = value
+		case ModificationKeyTrimOnAttach:
+			trimOnAttach = value
 		default:
 			switch {
 			case strings.HasPrefix(key, ModificationAddTag):
@@ -374,11 +386,18 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 
 		if sourceVolume != nil {
 			volumeID = sourceVolume.GetVolumeId()
+			if trimOnAttach != "" {
+				return nil, status.Error(codes.InvalidArgument, "trimOnAttach is not supported when cloning a volume")
+			}
 		}
 	}
 	var sourceTopology *volumeTopology
 	// create or clone a new volume
 	if volumeID != "" {
+		if configurationType != nil {
+			// CopyVolumes does not support ConfigurationType, so reject the request here.
+			return nil, status.Error(codes.InvalidArgument, "Multi-AZ volumes are not supported for clones")
+		}
 		sourceVolume, err := d.cloud.GetDiskByID(ctx, volumeID)
 
 		if err != nil {
@@ -394,6 +413,11 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 	topology, err := pickVolumeTopology(req.GetAccessibilityRequirements(), sourceTopology)
 	if err != nil {
 		return nil, err
+	}
+
+	var topologyZones []cloud.AvailabilityZone
+	if configurationType != nil && *configurationType == types.MultiAzConfigurationTypeMultiAz1 {
+		topologyZones = availabilityZonesFromTopologyRequirement(req.GetAccessibilityRequirements())
 	}
 
 	opts := &cloud.DiskOptions{
@@ -413,6 +437,9 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 		SourceVolumeID:           volumeID,
 		MultiAttachEnabled:       multiAttach,
 		VolumeInitializationRate: volumeInitializationRate,
+		TrimOnAttach:             trimOnAttach,
+		ConfigurationType:        configurationType,
+		TopologyZones:            topologyZones,
 	}
 
 	disk, err := d.cloud.CreateDisk(ctx, volName, opts)
@@ -425,11 +452,16 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 			errCode = codes.InvalidArgument
 		case errors.Is(err, cloud.ErrSourceNotFound):
 			errCode = codes.NotFound
+		case errors.Is(err, cloud.ErrNotEnoughStandbyZones):
+			errCode = codes.ResourceExhausted
+		case errors.Is(err, cloud.ErrStandbyZoneSelection):
+			errCode = codes.Internal
 		default:
 			errCode = codes.Aborted
 		}
 		return nil, status.Errorf(errCode, "Could not create volume %q: %v", volName, err)
 	}
+	responseCtx[IsMultiAZKey] = strconv.FormatBool(configurationType != nil && *configurationType == types.MultiAzConfigurationTypeMultiAz1)
 	return newCreateVolumeResponse(disk, responseCtx), nil
 }
 
@@ -505,10 +537,14 @@ func (d *ControllerService) ControllerPublishVolume(ctx context.Context, req *cs
 	defer d.inFlight.Delete(volumeID + nodeID)
 
 	klog.V(2).InfoS("ControllerPublishVolume: attaching", "volumeID", volumeID, "nodeID", nodeID)
-	devicePath, err := d.cloud.AttachDisk(ctx, volumeID, nodeID)
+	knownSingleAZ := req.GetVolumeContext()[IsMultiAZKey] == strconv.FormatBool(false)
+	devicePath, err := d.cloud.AttachDisk(ctx, volumeID, nodeID, knownSingleAZ)
 	if err != nil {
 		if errors.Is(err, cloud.ErrNotFound) {
 			return nil, status.Errorf(codes.NotFound, "Volume %q not found", volumeID)
+		}
+		if errors.Is(err, cloud.ErrInvalidArgument) {
+			return nil, status.Errorf(codes.InvalidArgument, "Cannot attach volume %q to node %q: %v", volumeID, nodeID, err)
 		}
 		if errors.Is(err, cloud.ErrLimitExceeded) {
 			return nil, status.Errorf(codes.ResourceExhausted, "Attachment limit exceeded for volume %q on node %q: %v", volumeID, nodeID, err)
@@ -1284,6 +1320,24 @@ func parseVolumeTopology(topology *csi.Topology) (volumeTopology, bool) {
 	}, true
 }
 
+func availabilityZonesFromTopologyRequirement(requirement *csi.TopologyRequirement) []cloud.AvailabilityZone {
+	var zones []cloud.AvailabilityZone
+	seen := make(map[cloud.AvailabilityZone]struct{})
+	for _, topology := range slices.Concat(requirement.GetPreferred(), requirement.GetRequisite()) {
+		selected, ok := parseVolumeTopology(topology)
+		if !ok {
+			continue
+		}
+		zone := cloud.AvailabilityZone{Name: selected.zone, ID: selected.zoneID}
+		if _, ok := seen[zone]; ok {
+			continue
+		}
+		seen[zone] = struct{}{}
+		zones = append(zones, zone)
+	}
+	return zones
+}
+
 func newCreateVolumeResponse(disk *cloud.Disk, ctx map[string]string) *csi.CreateVolumeResponse {
 	var src *csi.VolumeContentSource
 	if disk.SnapshotID != "" {
@@ -1306,31 +1360,54 @@ func newCreateVolumeResponse(disk *cloud.Disk, ctx map[string]string) *csi.Creat
 		}
 	}
 
-	segments := map[string]string{WellKnownZoneTopologyKey: disk.AvailabilityZone}
-	arn, err := arn.Parse(disk.OutpostArn)
+	commonSegments := map[string]string{}
+	outpostArn, err := arn.Parse(disk.OutpostArn)
 	if err == nil {
-		segments[AwsRegionKey] = arn.Region
-		segments[AwsPartitionKey] = arn.Partition
-		segments[AwsAccountIDKey] = arn.AccountID
-		segments[AwsOutpostIDKey] = strings.ReplaceAll(arn.Resource, "outpost/", "")
+		commonSegments[AwsRegionKey] = outpostArn.Region
+		commonSegments[AwsPartitionKey] = outpostArn.Partition
+		commonSegments[AwsAccountIDKey] = outpostArn.AccountID
+		commonSegments[AwsOutpostIDKey] = strings.ReplaceAll(outpostArn.Resource, "outpost/", "")
 	}
+	pluginSegments := map[string]string{}
 	if p := plugin.GetPlugin(); p != nil {
-		maps.Copy(segments, p.GetDiskTopologySegments())
+		pluginSegments = p.GetDiskTopologySegments()
+	}
+
+	topologies := make([]*csi.Topology, 0, len(disk.StandbyZones)+1)
+	if len(disk.StandbyZones) == 0 {
+		segments := maps.Clone(commonSegments)
+		segments[WellKnownZoneTopologyKey] = disk.AvailabilityZone
+		maps.Copy(segments, pluginSegments)
+		topologies = append(topologies, &csi.Topology{Segments: segments})
+	} else {
+		zones := append([]cloud.AvailabilityZone{{
+			Name: disk.AvailabilityZone,
+			ID:   disk.AvailabilityZoneID,
+		}}, disk.StandbyZones...)
+		for _, zone := range zones {
+			segments := maps.Clone(commonSegments)
+			maps.Copy(segments, availabilityZoneTopologySegments(zone))
+			maps.Copy(segments, pluginSegments)
+			topologies = append(topologies, &csi.Topology{Segments: segments})
+		}
 	}
 
 	return &csi.CreateVolumeResponse{
 		Volume: &csi.Volume{
-			VolumeId:      disk.VolumeID,
-			CapacityBytes: util.GiBToBytes(disk.CapacityGiB),
-			VolumeContext: ctx,
-			AccessibleTopology: []*csi.Topology{
-				{
-					Segments: segments,
-				},
-			},
-			ContentSource: src,
+			VolumeId:           disk.VolumeID,
+			CapacityBytes:      util.GiBToBytes(disk.CapacityGiB),
+			VolumeContext:      ctx,
+			AccessibleTopology: topologies,
+			ContentSource:      src,
 		},
 	}
+}
+
+func availabilityZoneTopologySegments(zone cloud.AvailabilityZone) map[string]string {
+	if zone.Name != "" {
+		return map[string]string{WellKnownZoneTopologyKey: zone.Name}
+	}
+	return map[string]string{ZoneIDTopologyKey: zone.ID}
 }
 
 func newCreateSnapshotResponse(snapshot *cloud.Snapshot) *csi.CreateSnapshotResponse {

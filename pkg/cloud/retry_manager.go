@@ -41,6 +41,7 @@ type retryManager struct {
 	createSnapshotRetryer                          aws.Retryer
 	deleteSnapshotRetryer                          aws.Retryer
 	enableFastSnapshotRestoresRetryer              aws.Retryer
+	failoverVolumeRetryer                          aws.Retryer
 	unbatchableDescribeVolumesModificationsRetryer aws.Retryer
 }
 
@@ -55,6 +56,7 @@ func newRetryManager() *retryManager {
 		createSnapshotRetryer:                          newAdaptiveRetryer(),
 		deleteSnapshotRetryer:                          newAdaptiveRetryer(),
 		enableFastSnapshotRestoresRetryer:              newAdaptiveRetryer(),
+		failoverVolumeRetryer:                          newAdaptiveRetryer(),
 		unbatchableDescribeVolumesModificationsRetryer: newAdaptiveRetryer(),
 	}
 }

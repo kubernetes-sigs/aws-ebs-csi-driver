@@ -595,6 +595,12 @@ func TestMiscellaneous(t *testing.T) {
 		}
 	})
 
+	t.Run("fstrimInterval", func(t *testing.T) {
+		if !hasArg(nodePlugin, "--fstrim-interval=0s") {
+			t.Error("node should have --fstrim-interval=0s")
+		}
+	})
+
 	t.Run("metadataLabeler", func(t *testing.T) {
 		if !hasContainer(cPS, "metadata-labeler") {
 			t.Error("controller should have metadata-labeler sidecar")

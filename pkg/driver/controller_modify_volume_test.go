@@ -79,6 +79,43 @@ func TestMergeModifyVolumeRequest(t *testing.T) {
 			expectError: false,
 		},
 		{
+			name: "Valid merge of size and TrimOnAttach",
+			input: modifyVolumeRequest{
+				modifyDiskOptions: cloud.ModifyDiskOptions{
+					TrimOnAttach: "enabled",
+				},
+			},
+			existing: modifyVolumeRequest{
+				newSize: 5,
+			},
+			expectedModifyVolumeRequest: modifyVolumeRequest{
+				newSize: 5,
+				modifyDiskOptions: cloud.ModifyDiskOptions{
+					TrimOnAttach: "enabled",
+				},
+			},
+			expectError: false,
+		},
+		{
+			name: "Different TrimOnAttach requested by a previous request",
+			input: modifyVolumeRequest{
+				modifyDiskOptions: cloud.ModifyDiskOptions{
+					TrimOnAttach: "disabled",
+				},
+			},
+			existing: modifyVolumeRequest{
+				modifyDiskOptions: cloud.ModifyDiskOptions{
+					TrimOnAttach: "enabled",
+				},
+			},
+			expectedModifyVolumeRequest: modifyVolumeRequest{
+				modifyDiskOptions: cloud.ModifyDiskOptions{
+					TrimOnAttach: "enabled",
+				},
+			},
+			expectError: true,
+		},
+		{
 			name: "Different size requested by a previous request",
 			input: modifyVolumeRequest{
 				newSize: 4,
@@ -166,6 +203,7 @@ func TestParseModifyVolumeParameters(t *testing.T) {
 				ModificationKeyVolumeType:        validType,
 				ModificationKeyIOPS:              validIops,
 				ModificationKeyThroughput:        validThroughput,
+				ModificationKeyTrimOnAttach:      "enabled",
 				AllowAutoIOPSIncreaseOnModifyKey: "true",
 				// IopsPerGB would not be actually allowed if IOPS is set but that is not checked in this function. Just testing that it properly parses it and adds the tag.
 				IopsPerGBKey:              "1000",
@@ -185,6 +223,7 @@ func TestParseModifyVolumeParameters(t *testing.T) {
 					Throughput:                validThroughputInt,
 					AllowIopsIncreaseOnResize: true,
 					IOPSPerGB:                 1000,
+					TrimOnAttach:              "enabled",
 				},
 				modifyTagsOptions: cloud.ModifyTagsOptions{
 					TagsToAdd: map[string]string{

@@ -35,6 +35,8 @@ const (
 	// VolumeAttributePartition represents key for partition config in VolumeContext
 	// this represents the partition number on a device used to mount.
 	VolumeAttributePartition = "partition"
+	// IsMultiAZKey records whether the driver created a Multi-AZ volume.
+	IsMultiAZKey = "isMultiAz"
 )
 
 // constants of keys in volume parameters.
@@ -123,6 +125,12 @@ const (
 
 	// BlockAttachUntilInitializedKey will prevent restored volume from being attached until it is fully initialized.
 	BlockAttachUntilInitializedKey = "blockattachuntilinitialized"
+
+	// TrimOnAttachKey represents key for the volume's TrimOnAttach setting.
+	TrimOnAttachKey = "trimonattach"
+
+	// ConfigurationTypeKey is the StorageClass parameter specifying the EBS volume configuration.
+	ConfigurationTypeKey = "configurationtype"
 )
 
 // constants of keys in snapshot parameters.
@@ -190,6 +198,7 @@ const (
 const (
 	DefaultCSIEndpoint                       = "unix://tmp/csi.sock"
 	DefaultModifyVolumeRequestHandlerTimeout = 2 * time.Second
+	DefaultFstrimInterval                    = 24 * time.Hour
 )
 
 // constants for node-local volumes.

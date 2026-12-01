@@ -38,7 +38,8 @@ spec:
             "ec2:DescribeTags",
             "ec2:DescribeVolumes",
             "ec2:DescribeVolumesModifications",
-            "ec2:DescribeVolumeStatus"
+            "ec2:DescribeVolumeStatus",
+            "ec2:GetAwsNetworkPerformanceData"
           ],
           "Resource": "*"
         },
@@ -46,6 +47,7 @@ spec:
           "Effect": "Allow",
           "Action": [
             "ec2:CreateSnapshot",
+            "ec2:FailoverVolumes",
             "ec2:ModifyVolume"
           ],
           "Resource": "arn:aws:ec2:*:*:volume/*"
