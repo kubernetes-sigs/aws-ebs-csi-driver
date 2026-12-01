@@ -20,8 +20,8 @@ The [Amazon Elastic Block Store](https://aws.amazon.com/ebs/) Container Storage 
 
 | Driver Version | [registry.k8s.io](https://kubernetes.io/blog/2022/11/28/registry-k8s-io-faster-cheaper-ga/) Image | [ECR Public](https://gallery.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver) Image |
 |----------------|---------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|
+| v1.69.0        | registry.k8s.io/provider-aws/aws-ebs-csi-driver:v1.69.0                                           | public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.69.0                      |
 | v1.68.1        | registry.k8s.io/provider-aws/aws-ebs-csi-driver:v1.68.1                                           | public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.68.1                      |
-| v1.67.2        | registry.k8s.io/provider-aws/aws-ebs-csi-driver:v1.67.2                                           | public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.67.2                      |
 
 ### Image Signing
 
@@ -31,7 +31,7 @@ ECR Public images use the public key in [`ecr-public-images.pub`](./ecr-public-i
 
 ```sh
 cosign verify --key ecr-public-images.pub \
-  public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.68.1
+  public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.69.0
 ```
 
 `registry.k8s.io` images use Kubernetes release signing:
@@ -40,7 +40,7 @@ cosign verify --key ecr-public-images.pub \
 cosign verify \
   --certificate-identity=krel-trust@k8s-releng-prod.iam.gserviceaccount.com \
   --certificate-oidc-issuer=https://accounts.google.com \
-  registry.k8s.io/provider-aws/aws-ebs-csi-driver:v1.68.1
+  registry.k8s.io/provider-aws/aws-ebs-csi-driver:v1.69.0
 ```
 
 ## Helm Charts
@@ -49,7 +49,7 @@ The Helm chart is published through the GitHub Pages Helm repository and as an O
 
 | Chart Version | [registry.k8s.io](https://kubernetes.io/blog/2022/11/28/registry-k8s-io-faster-cheaper-ga/) Chart | [ECR Public](https://gallery.ecr.aws/ebs-csi-driver/charts/aws-ebs-csi-driver) Chart |
 |---------------|---------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
-| 2.68.1        | registry.k8s.io/provider-aws/charts/aws-ebs-csi-driver:2.68.1                                     | public.ecr.aws/ebs-csi-driver/charts/aws-ebs-csi-driver:2.68.1                       |
+| 2.69.0        | registry.k8s.io/provider-aws/charts/aws-ebs-csi-driver:2.69.0                                     | public.ecr.aws/ebs-csi-driver/charts/aws-ebs-csi-driver:2.69.0                       |
 
 ## Releases
 
