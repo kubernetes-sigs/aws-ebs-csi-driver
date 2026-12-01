@@ -1,3 +1,85 @@
+# v1.69.0
+
+## Changes by Kind
+
+### Feature
+
+- Add support for [EBS Adaptive Volumes](https://aws.amazon.com/about-aws/whats-new/2026/11/ebs-adaptive-volumes/) (`gp3a` and `io2a` volume types). ([#3149](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3149), [@torredil](https://github.com/torredil))
+- Add [TRIM](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/master/docs/trim.md) support: `trimOnAttach` StorageClass and VolumeAttributesClass parameter, periodic `fstrim` of staged filesystems, and the `aws_ebs_csi_trim_ops_total` node metric. ([#3149](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3149), [@torredil](https://github.com/torredil))
+- Add support for creating and failing over [EBS Multi-AZ Volumes](https://aws.amazon.com/ebs/multi-az/) via the `configurationType` StorageClass parameter. ([#3149](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3149), [@ConnorJC3](https://github.com/ConnorJC3))
+
+## Dependencies
+
+<details><summary>Added</summary>
+
+- go.yaml.in/yaml/v4: v4.0.0
+
+</details>
+
+<details><summary>Changed</summary>
+
+- github.com/Masterminds/semver/v3: [v3.4.0 → v3.5.0](https://github.com/Masterminds/semver/compare/v3.4.0...v3.5.0)
+- github.com/aws/aws-sdk-go-v2: [v1.48.0 → v1.49.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.48.0...v1.49.0)
+- github.com/aws/aws-sdk-go-v2/config: [v1.33.18 → v1.33.24](https://github.com/aws/aws-sdk-go-v2/compare/v1.33.18...v1.33.24)
+- github.com/aws/aws-sdk-go-v2/credentials: [v1.21.0 → v1.21.6](https://github.com/aws/aws-sdk-go-v2/compare/v1.21.0...v1.21.6)
+- github.com/aws/aws-sdk-go-v2/feature/ec2/imds: [v1.20.9 → v1.20.12](https://github.com/aws/aws-sdk-go-v2/compare/v1.20.9...v1.20.12)
+- github.com/aws/aws-sdk-go-v2/internal/configsources: [v1.5.12 → v1.5.15](https://github.com/aws/aws-sdk-go-v2/compare/v1.5.12...v1.5.15)
+- github.com/aws/aws-sdk-go-v2/internal/endpoints/v2: [v2.8.12 → v2.8.15](https://github.com/aws/aws-sdk-go-v2/compare/v2.8.12...v2.8.15)
+- github.com/aws/aws-sdk-go-v2/internal/v4a: [v1.5.12 → v1.5.15](https://github.com/aws/aws-sdk-go-v2/compare/v1.5.12...v1.5.15)
+- github.com/aws/aws-sdk-go-v2/service/ec2: [v1.347.0 → v1.352.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.347.0...v1.352.0)
+- github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding: [v1.13.25 → v1.13.27](https://github.com/aws/aws-sdk-go-v2/compare/v1.13.25...v1.13.27)
+- github.com/aws/aws-sdk-go-v2/service/internal/presigned-url: [v1.14.12 → v1.14.15](https://github.com/aws/aws-sdk-go-v2/compare/v1.14.12...v1.14.15)
+- github.com/aws/aws-sdk-go-v2/service/sagemaker: [v1.290.0 → v1.294.1](https://github.com/aws/aws-sdk-go-v2/compare/v1.290.0...v1.294.1)
+- github.com/aws/aws-sdk-go-v2/service/signin: [v1.13.1 → v1.14.3](https://github.com/aws/aws-sdk-go-v2/compare/v1.13.1...v1.14.3)
+- github.com/aws/aws-sdk-go-v2/service/sso: [v1.39.5 → v1.39.8](https://github.com/aws/aws-sdk-go-v2/compare/v1.39.5...v1.39.8)
+- github.com/aws/aws-sdk-go-v2/service/ssooidc: [v1.44.5 → v1.44.8](https://github.com/aws/aws-sdk-go-v2/compare/v1.44.5...v1.44.8)
+- github.com/aws/aws-sdk-go-v2/service/sts: [v1.52.0 → v1.53.3](https://github.com/aws/aws-sdk-go-v2/compare/v1.52.0...v1.53.3)
+- github.com/aws/smithy-go: [v1.28.9 → v1.28.12](https://github.com/aws/smithy-go/compare/v1.28.9...v1.28.12)
+- github.com/container-storage-interface/spec: [v1.13.0 → v1.14.0](https://github.com/container-storage-interface/spec/compare/v1.13.0...v1.14.0)
+- github.com/felixge/httpsnoop: [v1.1.0 → v1.0.4](https://github.com/felixge/httpsnoop/compare/v1.1.0...v1.0.4)
+- github.com/go-openapi/jsonpointer: [v1.0.2 → v1.0.3](https://github.com/go-openapi/jsonpointer/compare/v1.0.2...v1.0.3)
+- github.com/go-openapi/testify/v2: [v2.8.0 → v2.8.1](https://github.com/go-openapi/testify/compare/v2.8.0...v2.8.1)
+- github.com/grpc-ecosystem/grpc-gateway/v2: [v2.33.0 → v2.34.0](https://github.com/grpc-ecosystem/grpc-gateway/compare/v2.33.0...v2.34.0)
+- github.com/onsi/ginkgo/v2: [v2.32.1 → v2.34.0](https://github.com/onsi/ginkgo/compare/v2.32.1...v2.34.0)
+- github.com/onsi/gomega: [v1.42.1 → v1.44.0](https://github.com/onsi/gomega/compare/v1.42.1...v1.44.0)
+- go.opentelemetry.io/auto/sdk: v1.2.1 → v1.2.2
+- go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp: v0.72.0 → v0.69.0
+- golang.org/x/crypto: v0.58.0 → v0.59.0
+- golang.org/x/exp: f0251eb → e397061
+- golang.org/x/mod: v0.42.0 → v0.43.0
+- golang.org/x/net: v0.62.0 → v0.63.0
+- golang.org/x/telemetry: 97e8ea7 → e77a431
+- golang.org/x/tools: v0.52.0 → v0.53.0
+- google.golang.org/genproto/googleapis/api: 09e21b2 → 828f6ef
+- google.golang.org/genproto/googleapis/rpc: 09e21b2 → 828f6ef
+- k8s.io/api: v0.37.2 → v0.37.3
+- k8s.io/apimachinery: v0.37.2 → v0.37.3
+- k8s.io/client-go: v0.37.2 → v0.37.3
+- k8s.io/component-base: v0.37.2 → v0.37.3
+- k8s.io/mount-utils: v0.37.2 → v0.37.3
+- k8s.io/streaming: v0.37.2 → v0.37.3
+
+</details>
+
+<details><summary>Removed</summary>
+
+- github.com/apapsch/go-jsonmerge/v2: [v2.0.0](https://github.com/apapsch/go-jsonmerge/tree/v2.0.0)
+- github.com/go-openapi/analysis: [v1.0.1](https://github.com/go-openapi/analysis/tree/v1.0.1)
+- github.com/go-openapi/errors: [v0.22.9](https://github.com/go-openapi/errors/tree/v0.22.9)
+- github.com/go-openapi/loads: [v0.25.3](https://github.com/go-openapi/loads/tree/v0.25.3)
+- github.com/go-openapi/runtime: [v0.33.3](https://github.com/go-openapi/runtime/tree/v0.33.3)
+- github.com/go-openapi/runtime/server-middleware: [v0.33.3](https://github.com/go-openapi/runtime/tree/v0.33.3)
+- github.com/go-openapi/spec: [v1.0.1](https://github.com/go-openapi/spec/tree/v1.0.1)
+- github.com/go-openapi/strfmt: [v0.27.4](https://github.com/go-openapi/strfmt/tree/v0.27.4)
+- github.com/go-openapi/validate: [v1.0.1](https://github.com/go-openapi/validate/tree/v1.0.1)
+- github.com/go-viper/mapstructure/v2: [v2.5.0](https://github.com/go-viper/mapstructure/tree/v2.5.0)
+- github.com/oapi-codegen/runtime: [v1.8.0](https://github.com/oapi-codegen/runtime/tree/v1.8.0)
+- github.com/oklog/ulid/v2: [v2.1.2](https://github.com/oklog/ulid/tree/v2.1.2)
+- github.com/rogpeppe/fastuuid: [v1.2.0](https://github.com/rogpeppe/fastuuid/tree/v1.2.0)
+- go.opentelemetry.io/otel/exporters/stdout/stdouttrace: v1.47.0
+
+</details>
+
 # v1.68.1
 
 ## Changes by Kind
