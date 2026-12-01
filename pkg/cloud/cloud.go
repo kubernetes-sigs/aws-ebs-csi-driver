@@ -417,14 +417,13 @@ var (
 			Steps:    11,
 		},
 
-		// Most attach/detach operations on AWS finish within 1-4 seconds.
-		// By using 1 second starting interval with a backoff of 1.8,
-		// we get [1, 1.8, 3.24, 5.832000000000001, 10.4976].
-		// In total, we wait for 2601 seconds.
+		// Most attach/detach operations on AWS finish within 1-4 seconds. Use a
+		// gradual backoff to keep polling intervals short for slower operations
+		// while retaining approximately 25 minutes of total wait time.
 		attachmentBackoff: wait.Backoff{
 			Duration: 1 * time.Second,
-			Factor:   1.8,
-			Steps:    13,
+			Factor:   1.07,
+			Steps:    70,
 		},
 
 		failoverBackoff: wait.Backoff{
