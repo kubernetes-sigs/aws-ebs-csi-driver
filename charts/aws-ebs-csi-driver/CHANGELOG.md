@@ -1,5 +1,9 @@
 # Helm chart
 
+## 2.69.0
+### Dependencies
+ - Bumped EBS CSI Driver to `v1.69.0`
+
 ## 2.68.1
 ### Dependencies
  - Bumped EBS CSI Driver to `v1.68.1`
