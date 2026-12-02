@@ -34,13 +34,15 @@ func (t *FormatOptionTest) Run(client clientset.Interface, namespace *v1.Namespa
 	testPvc, _ := volumeDetails.SetupDynamicPersistentVolumeClaim(client, namespace, ebsDriver)
 	defer testPvc.Cleanup()
 
-	By("deploying pod with custom format option")
-	formatOptionMountPod := createPodWithVolume(client, namespace, PodCmdWriteToVolume(DefaultMountPath), testPvc, volumeDetails)
-	defer formatOptionMountPod.Cleanup()
-	formatOptionMountPod.WaitForSuccess()
+	func() {
+		By("deploying pod with custom format option")
+		formatOptionMountPod := createPodWithVolume(client, namespace, PodCmdContinuousWrite(DefaultMountPath), testPvc, volumeDetails)
+		defer formatOptionMountPod.Cleanup()
+		formatOptionMountPod.WaitForRunning()
 
-	By("testing that pvc is able to be resized")
-	ResizeTestPvc(client, namespace, testPvc, DefaultSizeIncreaseGi)
+		By("testing that pvc is able to be resized")
+		ResizeTestPvc(client, namespace, testPvc, DefaultSizeIncreaseGi)
+	}()
 
 	By("validating resized pvc by deploying new pod")
 	resizeTestPod := createPodWithVolume(client, namespace, PodCmdWriteToVolume(DefaultMountPath), testPvc, volumeDetails)
