@@ -105,6 +105,20 @@ export KOPS_BUCKET=${KOPS_BUCKET:-"k8s-kops-csi-shared-e2e"}
 # Always use us-west-2 in CI, no matter where the local client is
 export AWS_REGION=us-west-2
 
+# Enable bash job control so we can reliably kill running jobs if Prow aborts.
+set -m
+function cleanup() {
+  trap '' TERM
+  for PID in $(jobs -pr); do
+    kill -KILL -- "-${PID}" 2>/dev/null || true
+  done
+  wait
+  make cluster/delete
+}
+
+# If Prow aborts, try to cleanup so we don't leave a dangling cluster.
+trap 'cleanup; exit 1' TERM
+
 make cluster/create &
 PIDS[1]=$!
 make cluster/image &
@@ -119,10 +133,11 @@ for PID in "${PIDS[@]}"; do
 done
 
 if [[ $E2E_PASSED -eq 0 ]]; then
-  make e2e/${TEST}
+  make e2e/${TEST} &
+  wait $!
   E2E_PASSED=$?
 fi
-make cluster/delete
+cleanup || E2E_PASSED=1
 
 echo "E2E_PASSED: ${E2E_PASSED}"
 if [[ $E2E_PASSED -ne 0 ]]; then
