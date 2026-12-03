@@ -127,6 +127,14 @@ PIDS[2]=$!
 # Thus, to speed up CI, preinstall it while creating the cluster/image
 make bin/kubetest2 &
 PIDS[3]=$!
+# Likewise, compile tests/e2e for the tests that run it with ginkgo, so ginkgo finds a
+# warm build cache
+case ${TEST} in
+functional | disruptive | parameters-all)
+  go -C tests/e2e test -c -o /dev/null . || true &
+  PIDS[4]=$!
+  ;;
+esac
 
 for PID in "${PIDS[@]}"; do
   wait $PID || E2E_PASSED=1
