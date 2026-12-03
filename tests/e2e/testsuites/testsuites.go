@@ -571,7 +571,7 @@ func NewTestDeployment(c clientset.Interface, ns *v1.Namespace, command string, 
 								Name:    "volume-tester",
 								Image:   imageutils.GetE2EImage(imageutils.BusyBox),
 								Command: []string{"/bin/sh"},
-								Args:    []string{"-c", command},
+								Args:    exitOnSIGTERM(command),
 								VolumeMounts: []v1.VolumeMount{
 									{
 										Name:      volumeName,
@@ -682,6 +682,12 @@ type TestPod struct {
 	namespace *v1.Namespace
 }
 
+// exitOnSIGTERM returns shell args that run command unchanged in a background shell, so the pod exits as soon as
+// it is deleted: PID 1 ignores SIGTERM without a trap, and a trap only runs once the foreground command returns.
+func exitOnSIGTERM(command string) []string {
+	return []string{"-c", `trap exit TERM; /bin/sh -c "$1" & wait $!`, "sh", command}
+}
+
 func NewTestPod(c clientset.Interface, ns *v1.Namespace, command string) *TestPod {
 	return &TestPod{
 		client:    c,
@@ -696,7 +702,7 @@ func NewTestPod(c clientset.Interface, ns *v1.Namespace, command string) *TestPo
 						Name:         "volume-tester",
 						Image:        imageutils.GetE2EImage(imageutils.BusyBox),
 						Command:      []string{"/bin/sh"},
-						Args:         []string{"-c", command},
+						Args:         exitOnSIGTERM(command),
 						VolumeMounts: make([]v1.VolumeMount, 0),
 					},
 				},
