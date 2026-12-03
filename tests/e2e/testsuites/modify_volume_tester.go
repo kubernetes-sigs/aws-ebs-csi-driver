@@ -72,15 +72,12 @@ func (modifyVolumeTest *ModifyVolumeTest) Run(c clientset.Interface, ns *v1.Name
 	}
 
 	By("modifying the pvc")
-	modifyingPvc, _ := c.CoreV1().PersistentVolumeClaims(ns.Name).Get(context.TODO(), testVolume.persistentVolumeClaim.Name, metav1.GetOptions{})
-	if testType == VolumeModifierForK8s {
-		AnnotatePvc(modifyingPvc, parametersWithPrefix)
-	} else if testType == ExternalResizer {
+	var vacName string
+	if testType == ExternalResizer {
 		meta := metav1.ObjectMeta{
 			Name:      formatOptionMountPod.pod.Name,
 			Namespace: ns.Name,
 		}
-		var vacName string
 		if serverSupportsVolumeAttributesClassV1(c) {
 			vac, err := c.StorageV1().VolumeAttributesClasses().Create(context.Background(), &storagev1.VolumeAttributesClass{
 				ObjectMeta: meta,
@@ -98,31 +95,36 @@ func (modifyVolumeTest *ModifyVolumeTest) Run(c clientset.Interface, ns *v1.Name
 			framework.ExpectNoError(err)
 			vacName = vac.Name
 		}
-		modifyingPvc.Spec.VolumeAttributesClassName = &vacName
 	}
 
 	var updatedPvcSize resource.Quantity
 	if modifyVolumeTest.ShouldResizeVolume {
 		By("resizing the pvc")
-		updatedPvcSize = IncreasePvcObjectStorage(modifyingPvc, DefaultSizeIncreaseGi)
 	}
 
-	modifiedPvc, err := c.CoreV1().PersistentVolumeClaims(ns.Name).Update(context.TODO(), modifyingPvc, metav1.UpdateOptions{})
-	if err != nil {
-		framework.ExpectNoError(err, fmt.Sprintf("fail to modify pvc(%s): %v", modifyingPvc.Name, err))
-	}
+	modifiedPvc, err := updatePvc(c, ns.Name, testVolume.persistentVolumeClaim.Name, func(pvc *v1.PersistentVolumeClaim) {
+		if testType == VolumeModifierForK8s {
+			AnnotatePvc(pvc, parametersWithPrefix)
+		} else if testType == ExternalResizer {
+			pvc.Spec.VolumeAttributesClassName = &vacName
+		}
+		if modifyVolumeTest.ShouldResizeVolume {
+			updatedPvcSize = IncreasePvcObjectStorage(pvc, DefaultSizeIncreaseGi)
+		}
+	})
+	framework.ExpectNoError(err, "failed to modify PVC %q", testVolume.persistentVolumeClaim.Name)
 	framework.Logf("updated pvc: %s\n", modifiedPvc.Annotations)
 
 	By("wait for and confirm pv modification")
 	if testType == VolumeModifierForK8s {
 		err = WaitForPvToModify(c, ns, testVolume.persistentVolume.Name, parametersWithPrefix, DefaultModificationTimeout, DefaultK8sAPIPollingInterval)
 	} else if testType == ExternalResizer {
-		err = WaitForVacToApplyToPv(c, ns, testVolume.persistentVolume.Name, *modifyingPvc.Spec.VolumeAttributesClassName, DefaultModificationTimeout, DefaultK8sAPIPollingInterval)
+		err = WaitForVacToApplyToPv(c, ns, testVolume.persistentVolume.Name, *modifiedPvc.Spec.VolumeAttributesClassName, DefaultModificationTimeout, DefaultK8sAPIPollingInterval)
 	}
-	framework.ExpectNoError(err, fmt.Sprintf("fail to modify pv(%s): %v", modifyingPvc.Name, err))
+	framework.ExpectNoError(err, fmt.Sprintf("fail to modify pv(%s): %v", modifiedPvc.Name, err))
 	if modifyVolumeTest.ShouldResizeVolume {
 		err = WaitForPvToResize(c, ns, testVolume.persistentVolume.Name, updatedPvcSize, DefaultResizeTimout, DefaultK8sAPIPollingInterval)
-		framework.ExpectNoError(err, fmt.Sprintf("fail to resize pv(%s): %v", modifyingPvc.Name, err))
+		framework.ExpectNoError(err, fmt.Sprintf("fail to resize pv(%s): %v", modifiedPvc.Name, err))
 	}
 
 	By("verifying volume properties")
@@ -138,12 +140,10 @@ func (modifyVolumeTest *ModifyVolumeTest) Run(c clientset.Interface, ns *v1.Name
 }
 
 func attemptInvalidModification(c clientset.Interface, ns *v1.Namespace, testVolume *TestPersistentVolumeClaim) {
-	modifyingPvc, _ := c.CoreV1().PersistentVolumeClaims(ns.Name).Get(context.TODO(), testVolume.persistentVolumeClaim.Name, metav1.GetOptions{})
-	AnnotatePvc(modifyingPvc, invalidAnnotations)
-	modifiedPvc, err := c.CoreV1().PersistentVolumeClaims(ns.Name).Update(context.TODO(), modifyingPvc, metav1.UpdateOptions{})
-	if err != nil {
-		framework.ExpectNoError(err, fmt.Sprintf("fail to modify pvc(%s): %v", modifyingPvc.Name, err))
-	}
+	modifiedPvc, err := updatePvc(c, ns.Name, testVolume.persistentVolumeClaim.Name, func(pvc *v1.PersistentVolumeClaim) {
+		AnnotatePvc(pvc, invalidAnnotations)
+	})
+	framework.ExpectNoError(err, "failed to modify PVC %q", testVolume.persistentVolumeClaim.Name)
 	framework.Logf("pvc %q/%q has been modified with invalid annotations: %s", ns.Name, modifiedPvc.Name, modifiedPvc.Annotations)
 }
 
