@@ -68,18 +68,18 @@ function kops_create_cluster() {
   fi
 
   loudecho "Updating cluster $CLUSTER_NAME with $CLUSTER_FILE"
-  ${KOPS_BIN} update cluster --state "${KOPS_STATE_FILE}" "${CLUSTER_NAME}" --yes
+  timed "Cluster update" ${KOPS_BIN} update cluster --state "${KOPS_STATE_FILE}" "${CLUSTER_NAME}" --yes
 
   # Private topology keeps the nodes and control plane out of the public subnets that VPC Block Public
   # Access blocks, and the exclusions let the internet-facing API load balancer work. Both are harmless
   # in accounts without VPC Block Public Access.
-  kops_create_bpa_exclusions "${CLUSTER_NAME}" "${AWS_BIN}" "${REGION}"
+  timed "VPC BPA exclusions" kops_create_bpa_exclusions "${CLUSTER_NAME}" "${AWS_BIN}" "${REGION}"
 
   loudecho "Exporting cluster ${CLUSTER_NAME} kubecfg to ${KUBECONFIG}"
   ${KOPS_BIN} export kubecfg --state "${KOPS_STATE_FILE}" "${CLUSTER_NAME}" --admin --kubeconfig "${KUBECONFIG}"
 
   loudecho "Validating cluster ${CLUSTER_NAME}"
-  ${KOPS_BIN} validate cluster --state "${KOPS_STATE_FILE}" --wait 10m --kubeconfig "${KUBECONFIG}"
+  timed "Cluster validation" ${KOPS_BIN} validate cluster --state "${KOPS_STATE_FILE}" --wait 10m --kubeconfig "${KUBECONFIG}"
   return $?
 }
 

@@ -137,6 +137,7 @@ if [[ "${HELM_CT_TEST}" == true ]]; then
   set +x
 else
   loudecho "Testing focus ${GINKGO_FOCUS}"
+  testStartSec=${SECONDS}
 
   if [[ $TEST_PATH == "./tests/e2e-kubernetes/..." ]]; then
     pushd "${BASE_DIR}/../../tests/e2e-kubernetes"
@@ -235,6 +236,7 @@ else
     set -e
     set +x
   fi
+  loudecho "Tests complete, time used: $((SECONDS - testStartSec)) seconds"
 
   PODS=$(kubectl get pod -n kube-system -l "app.kubernetes.io/name=aws-ebs-csi-driver" -o json --kubeconfig "${KUBECONFIG}" | jq -r .items[].metadata.name)
 
