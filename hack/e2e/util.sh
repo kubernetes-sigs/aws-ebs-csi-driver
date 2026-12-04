@@ -22,6 +22,18 @@ function loudecho() {
   echo "#"
 }
 
+# Runs a command and logs how long it took. The command must not run in a condition
+# (such as `"$@" || status=$?`), because that would turn off set -e inside it.
+function timed() {
+  local description=${1}
+  shift
+  local start=${SECONDS}
+  "$@"
+  local status=$?
+  loudecho "${description} complete, time used: $((SECONDS - start)) seconds"
+  return ${status}
+}
+
 function install_driver() {
   if [[ ${DEPLOY_METHOD} == "helm" ]]; then
     HELM_ARGS=(upgrade --install aws-ebs-csi-driver

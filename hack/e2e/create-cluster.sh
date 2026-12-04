@@ -47,7 +47,7 @@ if [[ "${CLUSTER_TYPE}" == "kops" ]]; then
     "${BIN}/aws" s3api create-bucket --region us-east-1 --bucket "${KOPS_BUCKET}" --acl private >/dev/null
   fi
 
-  kops_create_cluster \
+  timed "Cluster creation" kops_create_cluster \
     "$CLUSTER_NAME" \
     "${BIN}/kops" \
     "$ZONES" \
@@ -64,7 +64,7 @@ if [[ "${CLUSTER_TYPE}" == "kops" ]]; then
     "${BIN}/aws" \
     "${AWS_REGION}"
 elif [[ "${CLUSTER_TYPE}" == "eksctl" ]]; then
-  eksctl_create_cluster \
+  timed "Cluster creation" eksctl_create_cluster \
     "$CLUSTER_NAME" \
     "${BIN}/eksctl" \
     "${BIN}/gomplate" \
