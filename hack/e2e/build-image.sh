@@ -80,7 +80,7 @@ if [[ "${CREATE_MISSING_ECR_REPO}" == true ]]; then
   fi
 fi
 
-build_and_push "${AWS_REGION}" \
+timed "Image build and push" build_and_push "${AWS_REGION}" \
   "${AWS_ACCOUNT_ID}" \
   "${IMAGE_NAME}" \
   "${IMAGE_TAG}" \

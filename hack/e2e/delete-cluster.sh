@@ -30,12 +30,12 @@ source "${BASE_DIR}/kops/kops.sh"
 source "${BASE_DIR}/eksctl/eksctl.sh"
 
 if [[ "${CLUSTER_TYPE}" == "kops" ]]; then
-  kops_delete_cluster \
+  timed "Cluster deletion" kops_delete_cluster \
     "${BIN}/kops" \
     "${CLUSTER_NAME}" \
     "s3://${KOPS_BUCKET}"
 elif [[ "${CLUSTER_TYPE}" == "eksctl" ]]; then
-  eksctl_delete_cluster \
+  timed "Cluster deletion" eksctl_delete_cluster \
     "${BIN}/eksctl" \
     "${CLUSTER_NAME}" \
     "${KUBECONFIG}"
