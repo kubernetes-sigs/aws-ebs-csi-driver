@@ -7,7 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/fis v1.46.15
 	github.com/google/uuid v1.6.0
 	github.com/kubernetes-csi/external-snapshotter/client/v4 v4.2.0
-	github.com/kubernetes-sigs/aws-ebs-csi-driver v1.68.1
+	github.com/kubernetes-sigs/aws-ebs-csi-driver v1.69.0
 	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0
 	k8s.io/api v0.37.3
