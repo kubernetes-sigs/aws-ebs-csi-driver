@@ -74,7 +74,6 @@ HELM_EXTRA_FLAGS=${HELM_EXTRA_FLAGS:-}
 if [[ -n "${USE_IRSA:-}" ]]; then
   HELM_EXTRA_FLAGS="${HELM_EXTRA_FLAGS} --set controller.serviceAccount.create=false"
 fi
-COLLECT_METRICS=${COLLECT_METRICS:-"false"}
 
 TEST_PATH=${TEST_PATH:-"./tests/e2e-kubernetes/..."}
 GINKGO_FOCUS=${GINKGO_FOCUS:-"External.Storage"}
