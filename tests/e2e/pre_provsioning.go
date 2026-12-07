@@ -61,7 +61,6 @@ var _ = Describe("[ebs-csi-e2e] [functional] Pre-Provisioned", func() {
 		snapshotrcs      k8srestclient.Interface
 		cloud            awscloud.Cloud
 		volumeID         string
-		snapshotID       string
 		diskSize         string
 		availabilityZone string
 		// Set to true if the volume should be deleted automatically after test
@@ -102,15 +101,6 @@ var _ = Describe("[ebs-csi-e2e] [functional] Pre-Provisioned", func() {
 		}
 		pvTestDriver = driver.InitEbsCSIDriver()
 		By(fmt.Sprintf("Successfully provisioned EBS volume: %q\n", volumeID))
-		snapshotOptions := &awscloud.SnapshotOptions{
-			Tags: map[string]string{awscloud.SnapshotNameTagKey: dummySnapshotName, awscloud.AwsEbsDriverTagKey: "true"},
-		}
-		snapshot, err := cloud.CreateSnapshot(context.Background(), volumeID, snapshotOptions)
-		if err != nil {
-			Fail(fmt.Sprintf("could not provision a snapshot from volume: %v", volumeID))
-		}
-		snapshotID = snapshot.SnapshotID
-		By(fmt.Sprintf("Successfully provisioned EBS volume snapshot: %q\n", snapshotID))
 	})
 
 	AfterEach(func() {
@@ -145,6 +135,16 @@ var _ = Describe("[ebs-csi-e2e] [functional] Pre-Provisioned", func() {
 	})
 
 	It("[env] should use a pre-defined snapshot and create pv from that", func() {
+		snapshotOptions := &awscloud.SnapshotOptions{
+			Tags: map[string]string{awscloud.SnapshotNameTagKey: dummySnapshotName, awscloud.AwsEbsDriverTagKey: "true"},
+		}
+		snapshot, err := cloud.CreateSnapshot(context.Background(), volumeID, snapshotOptions)
+		if err != nil {
+			Fail(fmt.Sprintf("could not provision a snapshot from volume: %v", volumeID))
+		}
+		snapshotID := snapshot.SnapshotID
+		By(fmt.Sprintf("Successfully provisioned EBS volume snapshot: %q\n", snapshotID))
+
 		pod := testsuites.PodDetails{
 			Cmd: "echo 'hello world' >> /mnt/test-1/data && grep 'hello world' /mnt/test-1/data && sync",
 			Volumes: []testsuites.VolumeDetails{
