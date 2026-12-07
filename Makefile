@@ -168,7 +168,6 @@ e2e/disruptive: bin/helm bin/ginkgo
 
 .PHONY: e2e/external
 e2e/external: bin/helm bin/kubetest2
-	COLLECT_METRICS="true" \
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-eks-bottlerocket

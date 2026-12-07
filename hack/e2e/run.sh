@@ -26,7 +26,6 @@ BIN="${BASE_DIR}/../../bin"
 
 source "${BASE_DIR}/config.sh"
 source "${BASE_DIR}/util.sh"
-source "${BASE_DIR}/metrics/metrics.sh"
 
 ## Setup
 
@@ -245,17 +244,6 @@ else
       kubectl logs "${POD}" -n kube-system --all-containers --ignore-errors --kubeconfig "${KUBECONFIG}" >"${REPORT_DIR}/${POD}.txt"
     done <<<"${PODS}"
   fi
-fi
-
-# Collect periodic performance metrics - this should only run in Prow
-if [[ "${COLLECT_METRICS}" == true ]] && [ -n "${PROW_JOB_ID:-}" ]; then
-  metrics_collector "$KUBECONFIG" \
-    "$AWS_ACCOUNT_ID" \
-    "$AWS_REGION" \
-    "$NODE_OS_DISTRO" \
-    "$deployTimeSeconds" \
-    "aws-ebs-csi-driver" \
-    "$VERSION"
 fi
 
 ## Cleanup
