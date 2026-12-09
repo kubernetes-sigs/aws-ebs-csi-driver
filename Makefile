@@ -185,6 +185,7 @@ e2e/external-fips: bin/helm bin/kubetest2
 .PHONY: e2e/external-windows
 e2e/external-windows: bin/helm bin/kubetest2
 	WINDOWS=true \
+	GINKGO_FOCUS="External.Storage.*(volume-expand|expansion of pvcs created for ephemeral)" \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
 	GINKGO_PARALLEL=15 \
 	EBS_INSTALL_SNAPSHOT="false" \

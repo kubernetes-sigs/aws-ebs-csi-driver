@@ -81,3 +81,29 @@ function uninstall_driver() {
     kubectl --kubeconfig "${KUBECONFIG}" delete -k "${BASE_DIR}/kustomize"
   fi
 }
+
+# Starts the defragsvc fault injection. See hack/e2e/windows-defragsvc/daemonset.yaml.
+function start_windows_defragsvc_injection() {
+  sed "s|DEFRAGSVC_IMAGE|${IMAGE_NAME}:${IMAGE_TAG}|" "${BASE_DIR}/windows-defragsvc/daemonset.yaml" |
+    kubectl --kubeconfig "${KUBECONFIG}" apply -f -
+  kubectl --kubeconfig "${KUBECONFIG}" --namespace kube-system rollout status daemonset/windows-defragsvc --timeout=10m
+}
+
+# Writes, per Windows node, when defragsvc started and stopped, and each failed
+# Windows storage management call with its HRESULT.
+function collect_windows_defragsvc_events() {
+  local script pod node out
+  script=$(
+    cat <<'EOF'
+$events = @(Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; Id=7036} | Where-Object { $_.Message -match 'Optimize drives' }) + @(Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{LogName='Microsoft-Windows-StorageManagement/Operational'; Id=4,2020}); $events | Sort-Object TimeCreated, RecordId | ForEach-Object { $t = $_.TimeCreated.ToUniversalTime().ToString('o'); if ($_.Id -eq 7036) { '{0} {1}' -f $t, $_.Message } elseif ($_.Id -eq 2020) { '{0} StorageWMI HRESULT 0x{1:X8}' -f $t, [int]$_.Properties[1].Value } else { '{0} {1} failed with StorageWMI {2}' -f $t, $_.Properties[1].Value, $_.Properties[2].Value } }
+EOF
+  )
+  while read -r pod node; do
+    out="${REPORT_DIR}/windows-defragsvc-${node}.txt"
+    kubectl --kubeconfig "${KUBECONFIG}" --namespace kube-system logs "${pod}" >"${out}" 2>&1 || true
+    kubectl --kubeconfig "${KUBECONFIG}" --namespace kube-system exec "${pod}" -- \
+      'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -NoProfile -Command "${script}" >>"${out}" 2>&1 || true
+  done < <(kubectl --kubeconfig "${KUBECONFIG}" --namespace kube-system get pods -l app=windows-defragsvc \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.nodeName}{"\n"}{end}')
+  kubectl --kubeconfig "${KUBECONFIG}" --namespace kube-system delete daemonset windows-defragsvc --ignore-not-found || true
+}

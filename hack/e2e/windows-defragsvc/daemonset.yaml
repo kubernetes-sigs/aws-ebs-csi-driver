@@ -1,0 +1,74 @@
+# Copyright 2026 The Kubernetes Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the 'License');
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an 'AS IS' BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Injects the suspected trigger of the Windows NodeExpandVolume
+# "Get-PartitionSupportedSize : Failed" (StorageWMI 4) flake.
+#
+# On a Windows Server 2025 repro, a volume that is still a raw partition when the
+# Optimize Drives service (defragsvc) starts fails Get-PartitionSupportedSize
+# with 0x89000003 once it is formatted, until defragsvc restarts. Only
+# Get-PartitionSupportedSize starts defragsvc, and the node's storage activity
+# keeps it running. So whenever a new partition appears while still raw, this
+# pod stops defragsvc and starts it again with Get-PartitionSupportedSize on C:.
+# Each restart also heals volumes poisoned by the previous one.
+#
+# DEFRAGSVC_IMAGE is replaced with the driver image, which the Windows nodes
+# already pull. A HostProcess container runs on the host and does not use it.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: windows-defragsvc
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: windows-defragsvc
+  template:
+    metadata:
+      labels:
+        app: windows-defragsvc
+    spec:
+      nodeSelector:
+        kubernetes.io/os: windows
+      tolerations:
+        - operator: Exists
+      securityContext:
+        windowsOptions:
+          hostProcess: true
+          runAsUserName: "NT AUTHORITY\\SYSTEM"
+      hostNetwork: true
+      containers:
+        - name: defragsvc
+          image: DEFRAGSVC_IMAGE
+          command:
+            - C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+            - -NoProfile
+            - -Command
+            - >-
+              wevtutil sl Microsoft-Windows-StorageManagement/Operational /ms:268435456;
+              $seen = @{};
+              foreach ($p in @(Get-Partition -ErrorAction SilentlyContinue | Where-Object Type -eq 'Basic')) {
+              $seen[('{0}/{1}' -f $p.DiskNumber, $p.Guid)] = 1 };
+              while ($true) {
+              foreach ($p in @(Get-Partition -ErrorAction SilentlyContinue | Where-Object Type -eq 'Basic')) {
+              $key = '{0}/{1}' -f $p.DiskNumber, $p.Guid;
+              if ($seen.ContainsKey($key)) { continue };
+              $seen[$key] = 1;
+              $volume = $p | Get-Volume -ErrorAction SilentlyContinue;
+              if ($volume -and -not $volume.FileSystem) {
+              $start = (Get-Date).ToUniversalTime();
+              Stop-Service -Name defragsvc -Force;
+              Get-Partition -DriveLetter C | Get-PartitionSupportedSize | Out-Null;
+              '{0:o} disk {1} partition raw: restarted defragsvc, done {2:o}' -f $start, $p.DiskNumber, (Get-Date).ToUniversalTime() } };
+              Start-Sleep -Milliseconds 200 }

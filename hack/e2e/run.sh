@@ -138,6 +138,10 @@ else
   loudecho "Testing focus ${GINKGO_FOCUS}"
   testStartSec=${SECONDS}
 
+  if [[ "${WINDOWS}" == true ]]; then
+    start_windows_defragsvc_injection
+  fi
+
   if [[ $TEST_PATH == "./tests/e2e-kubernetes/..." ]]; then
     pushd "${BASE_DIR}/../../tests/e2e-kubernetes"
     packageVersion=$(echo $(cut -d '.' -f 1,2 <<<$K8S_VERSION))
@@ -153,9 +157,6 @@ else
     set -x
     set +e
     # kubetest2 looks for deployers/testers in $PATH
-
-    # Regex matching volume expansion tests susceptible to transient failures on Windows due to defragsvc contention.
-    WINDOWS_VOLUME_EXPAND_REGEX="volume-expand|expansion of pvcs created for ephemeral"
 
     TEST_PACKAGE_VERSION=${TEST_PACKAGE_VERSION:-$(curl -L https://dl.k8s.io/release/stable-${packageVersion}.txt)}
 
@@ -178,45 +179,8 @@ else
         --test-args="-storage.testdriver=${PWD}/manifests.yaml -kubeconfig=${KUBECONFIG} -node-os-distro=${NODE_OS_DISTRO}"
     }
 
-    if [[ "${WINDOWS}" == true ]]; then
-
-      VOLUME_EXPAND_ARTIFACTS="${ARTIFACTS:-${PWD}/_artifacts}/volume-expand"
-      mkdir -p "${VOLUME_EXPAND_ARTIFACTS}"
-      loudecho "Running volume-expand tests (with flake retries) in the background"
-      (
-        export ARTIFACTS="${VOLUME_EXPAND_ARTIFACTS}" XDG_CACHE_HOME="${PWD}/_rundir/volume-expand-cache"
-        GINKGO_PARALLEL=5
-        sleep 90 &&
-          run_kubetest2 "e2e-kubernetes-volume-expand" \
-            "${GINKGO_SKIP}" \
-            "${GINKGO_WINDOWS_VOLUME_EXPAND_FOCUS:-${GINKGO_FOCUS}.*(${WINDOWS_VOLUME_EXPAND_REGEX})}" \
-            "--flake-attempts=2"
-      ) >"${VOLUME_EXPAND_ARTIFACTS}/volume-expand.log" 2>&1 &
-      VOLUME_EXPAND_PID=$!
-
-      trap 'pkill -P "${VOLUME_EXPAND_PID}"' INT
-
-      # Pass 1: Run all tests except volume-expand (no retries).
-      loudecho "Running non-volume-expand tests (no retries)"
-      run_kubetest2 "e2e-kubernetes" \
-        "${GINKGO_SKIP}|${WINDOWS_VOLUME_EXPAND_REGEX}" \
-        "${GINKGO_FOCUS}"
-      TEST_PASSED=$?
-
-      wait "${VOLUME_EXPAND_PID}"
-      VOLUME_EXPAND_PASSED=$?
-      trap - INT
-      loudecho "Volume-expand tests output"
-      cat "${VOLUME_EXPAND_ARTIFACTS}/volume-expand.log"
-
-      if [[ ${VOLUME_EXPAND_PASSED} -ne 0 ]]; then
-        loudecho "WARNING: Volume expansion tests failed."
-        TEST_PASSED=1
-      fi
-    else
-      run_kubetest2 "e2e-kubernetes" "${GINKGO_SKIP}" "${GINKGO_FOCUS}"
-      TEST_PASSED=$?
-    fi
+    run_kubetest2 "e2e-kubernetes" "${GINKGO_SKIP}" "${GINKGO_FOCUS}"
+    TEST_PASSED=$?
     set -e
     set +x
     popd
@@ -236,6 +200,10 @@ else
     set +x
   fi
   loudecho "Tests complete, time used: $((SECONDS - testStartSec)) seconds"
+
+  if [[ "${WINDOWS}" == true ]]; then
+    collect_windows_defragsvc_events
+  fi
 
   PODS=$(kubectl get pod -n kube-system -l "app.kubernetes.io/name=aws-ebs-csi-driver" -o json --kubeconfig "${KUBECONFIG}" | jq -r .items[].metadata.name)
 
