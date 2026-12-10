@@ -96,6 +96,13 @@ if [[ "${HELM_CT_TEST}" != true ]] && [ -z "${SKIP_DRIVER_INSTALL+x}" ]; then
   loudecho "Driver deployment complete, time used: $deployTimeSeconds seconds"
 fi
 
+if [[ "${WINDOWS}" == true ]]; then
+  NODE_WINDOWS_IMAGE=$(kubectl get daemonset ebs-csi-node-windows --namespace kube-system --kubeconfig "${KUBECONFIG}" -o jsonpath='{.spec.template.spec.containers[?(@.name=="ebs-plugin")].image}')
+  kubectl set image --local -f "${BASE_DIR}/windows/defragsvc.yaml" "*=${NODE_WINDOWS_IMAGE}" -o yaml |
+    kubectl apply --kubeconfig "${KUBECONFIG}" -f -
+  timed "Windows defragsvc startup" kubectl rollout status --kubeconfig "${KUBECONFIG}" --namespace kube-system daemonset/windows-defragsvc --timeout 10m0s
+fi
+
 ## Run tests
 
 if [[ "${HELM_CT_TEST}" == true ]]; then
@@ -152,71 +159,19 @@ else
     GINKGO_SKIP="${GINKGO_SKIP%|}" # Strip trailing | if needed - remove with above TODO
     set -x
     set +e
-    # kubetest2 looks for deployers/testers in $PATH
-
-    # Regex matching volume expansion tests susceptible to transient failures on Windows due to defragsvc contention.
-    WINDOWS_VOLUME_EXPAND_REGEX="volume-expand|expansion of pvcs created for ephemeral"
-
     TEST_PACKAGE_VERSION=${TEST_PACKAGE_VERSION:-$(curl -L https://dl.k8s.io/release/stable-${packageVersion}.txt)}
-
-    run_kubetest2() {
-      local run_id="$1"
-      local skip="$2"
-      local focus="$3"
-      local extra_ginkgo_args="${4:-}"
-
-      PATH="${BIN}:${PATH}" "${BIN}/kubetest2" noop \
-        --run-id="${run_id}" \
-        --test=ginkgo \
-        -- \
-        --skip-regex="${skip}" \
-        --focus-regex="${focus}" \
-        --test-package-version="${TEST_PACKAGE_VERSION}" \
-        ${KUBETEST2_USE_BUILT_BINARIES:+--use-built-binaries} \
-        --parallel=${GINKGO_PARALLEL} \
-        ${extra_ginkgo_args:+--ginkgo-args="${extra_ginkgo_args}"} \
-        --test-args="-storage.testdriver=${PWD}/manifests.yaml -kubeconfig=${KUBECONFIG} -node-os-distro=${NODE_OS_DISTRO}"
-    }
-
-    if [[ "${WINDOWS}" == true ]]; then
-
-      VOLUME_EXPAND_ARTIFACTS="${ARTIFACTS:-${PWD}/_artifacts}/volume-expand"
-      mkdir -p "${VOLUME_EXPAND_ARTIFACTS}"
-      loudecho "Running volume-expand tests (with flake retries) in the background"
-      (
-        export ARTIFACTS="${VOLUME_EXPAND_ARTIFACTS}" XDG_CACHE_HOME="${PWD}/_rundir/volume-expand-cache"
-        GINKGO_PARALLEL=5
-        sleep 90 &&
-          run_kubetest2 "e2e-kubernetes-volume-expand" \
-            "${GINKGO_SKIP}" \
-            "${GINKGO_WINDOWS_VOLUME_EXPAND_FOCUS:-${GINKGO_FOCUS}.*(${WINDOWS_VOLUME_EXPAND_REGEX})}" \
-            "--flake-attempts=2"
-      ) >"${VOLUME_EXPAND_ARTIFACTS}/volume-expand.log" 2>&1 &
-      VOLUME_EXPAND_PID=$!
-
-      trap 'pkill -P "${VOLUME_EXPAND_PID}"' INT
-
-      # Pass 1: Run all tests except volume-expand (no retries).
-      loudecho "Running non-volume-expand tests (no retries)"
-      run_kubetest2 "e2e-kubernetes" \
-        "${GINKGO_SKIP}|${WINDOWS_VOLUME_EXPAND_REGEX}" \
-        "${GINKGO_FOCUS}"
-      TEST_PASSED=$?
-
-      wait "${VOLUME_EXPAND_PID}"
-      VOLUME_EXPAND_PASSED=$?
-      trap - INT
-      loudecho "Volume-expand tests output"
-      cat "${VOLUME_EXPAND_ARTIFACTS}/volume-expand.log"
-
-      if [[ ${VOLUME_EXPAND_PASSED} -ne 0 ]]; then
-        loudecho "WARNING: Volume expansion tests failed."
-        TEST_PASSED=1
-      fi
-    else
-      run_kubetest2 "e2e-kubernetes" "${GINKGO_SKIP}" "${GINKGO_FOCUS}"
-      TEST_PASSED=$?
-    fi
+    # kubetest2 looks for deployers/testers in $PATH
+    PATH="${BIN}:${PATH}" "${BIN}/kubetest2" noop \
+      --run-id="e2e-kubernetes" \
+      --test=ginkgo \
+      -- \
+      --skip-regex="${GINKGO_SKIP}" \
+      --focus-regex="${GINKGO_FOCUS}" \
+      --test-package-version="${TEST_PACKAGE_VERSION}" \
+      ${KUBETEST2_USE_BUILT_BINARIES:+--use-built-binaries} \
+      --parallel=${GINKGO_PARALLEL} \
+      --test-args="-storage.testdriver=${PWD}/manifests.yaml -kubeconfig=${KUBECONFIG} -node-os-distro=${NODE_OS_DISTRO}"
+    TEST_PASSED=$?
     set -e
     set +x
     popd
@@ -261,6 +216,10 @@ if [[ "${HELM_CT_TEST}" != true ]]; then
   if [ -z "${SKIP_DRIVER_INSTALL+x}" ]; then
     uninstall_driver
   fi
+fi
+
+if [[ "${WINDOWS}" == true ]]; then
+  kubectl delete --kubeconfig "${KUBECONFIG}" -f "${BASE_DIR}/windows/defragsvc.yaml"
 fi
 
 if [[ "${EBS_INSTALL_SNAPSHOT}" == true ]]; then
