@@ -23,6 +23,7 @@ collect-and-export-metrics() {
   export METRICS_FILEPATH="$EXPORT_DIR/metrics.txt"
 
   collect_metrics
+  collect_resource_usage
   clean_metrics
   convert_metrics_to_json
 
@@ -67,6 +68,19 @@ collect_metrics() {
   done
   # Stop forwarding ports after metrics collected.
   kill $PID_3301 $PID_8081 $PID_8082 $PID_8084 $PID_8085
+}
+
+collect_resource_usage() {
+  echo "Collecting ebs-csi-controller and ebs-csi-node container CPU and memory usage"
+  local node resource_metrics
+  for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+    if ! resource_metrics=$(kubectl get --raw "/api/v1/nodes/${node}/proxy/metrics/resource"); then
+      echo "WARNING: Could not collect resource metrics from node ${node}."
+      continue
+    fi
+    awk '/^container_(cpu_usage_seconds_total|memory_working_set_bytes)[{]/ && /namespace="kube-system"/ && /pod="ebs-csi-(controller|node)-/' \
+      <<<"${resource_metrics}" >>"$METRICS_FILEPATH"
+  done
 }
 
 clean_metrics() {
