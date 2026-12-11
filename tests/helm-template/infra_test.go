@@ -554,8 +554,9 @@ func TestMiscellaneous(t *testing.T) {
 	nodePlugin := findContainer(t, nPS, "ebs-plugin")
 
 	t.Run("volumeModification", func(t *testing.T) {
-		if !hasContainer(cPS, "volumemodifier") {
-			t.Error("controller should have volumemodifier sidecar")
+		c := findContainer(t, cPS, "volumemodifier")
+		if !hasArg(c, "--acknowledge-deprecation") {
+			t.Error("volumemodifier should have --acknowledge-deprecation")
 		}
 	})
 
@@ -680,10 +681,31 @@ func TestSnapshotterRBAC(t *testing.T) {
 	}
 }
 
+func TestVolumeModifierDeprecation(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantError string
+	}{
+		{name: "schema", wantError: "/controller/volumeModificationFeature/acknowledgeDeprecation"},
+		{name: "template", args: []string{"--skip-schema-validation"}, wantError: "controller.volumeModificationFeature.acknowledgeDeprecation=true"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"template", releaseName, chartPath(), "--set", "controller.volumeModificationFeature.enabled=true"}
+			output, err := exec.CommandContext(t.Context(), helmBin(), append(args, tc.args...)...).CombinedOutput()
+			if err == nil || !strings.Contains(string(output), tc.wantError) {
+				t.Fatalf("helm template error = %v\n%s\nwant error containing %q", err, output, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestControllerSkipContainers(t *testing.T) {
 	resources := renderChartWithSet(t,
 		"sidecars.snapshotter.forceEnable=true",
 		"controller.volumeModificationFeature.enabled=true",
+		"controller.volumeModificationFeature.acknowledgeDeprecation=true",
 		"sidecars.healthMonitor.enabled=true",
 		"sidecars.metadataLabeler.enabled=true",
 	)
@@ -922,7 +944,10 @@ func TestLeaderElectionOverrides(t *testing.T) {
 
 	render := func(t *testing.T, enabled bool) obj {
 		t.Helper()
-		sets := []string{"controller.volumeModificationFeature.enabled=true"}
+		sets := []string{
+			"controller.volumeModificationFeature.enabled=true",
+			"controller.volumeModificationFeature.acknowledgeDeprecation=true",
+		}
 		for _, s := range sidecars {
 			prefix := "sidecars." + s.valuesKey + ".leaderElection."
 			sets = append(sets,
