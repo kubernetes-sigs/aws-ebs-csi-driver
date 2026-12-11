@@ -17,7 +17,9 @@ limitations under the License.
 package helmtemplate
 
 import (
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -551,8 +553,9 @@ func TestMiscellaneous(t *testing.T) {
 	nodePlugin := findContainer(t, nPS, "ebs-plugin")
 
 	t.Run("volumeModification", func(t *testing.T) {
-		if !hasContainer(cPS, "volumemodifier") {
-			t.Error("controller should have volumemodifier sidecar")
+		c := findContainer(t, cPS, "volumemodifier")
+		if !hasArg(c, "--acknowledge-deprecation") {
+			t.Error("volumemodifier should have --acknowledge-deprecation")
 		}
 	})
 
@@ -637,6 +640,26 @@ func TestNodeComponentOnly(t *testing.T) {
 	t.Run("nodeExists", func(t *testing.T) {
 		mustFind(t, resources, "DaemonSet", "ebs-csi-node")
 	})
+}
+
+func TestVolumeModifierDeprecation(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantError string
+	}{
+		{name: "schema", wantError: "/controller/volumeModificationFeature/acknowledgeDeprecation"},
+		{name: "template", args: []string{"--skip-schema-validation"}, wantError: "controller.volumeModificationFeature.acknowledgeDeprecation=true"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"template", releaseName, chartPath(), "--set", "controller.volumeModificationFeature.enabled=true"}
+			output, err := exec.CommandContext(t.Context(), helmBin(), append(args, tc.args...)...).CombinedOutput()
+			if err == nil || !strings.Contains(string(output), tc.wantError) {
+				t.Fatalf("helm template error = %v\n%s\nwant error containing %q", err, output, tc.wantError)
+			}
+		})
+	}
 }
 
 // TestUseOldCSIDriver verifies that setting useOldCSIDriver=true omits
