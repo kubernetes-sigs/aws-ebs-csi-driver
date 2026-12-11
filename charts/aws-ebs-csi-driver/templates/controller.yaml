@@ -1,3 +1,6 @@
+{{- if and (.Values.controller.volumeModificationFeature).enabled (not (.Values.controller.volumeModificationFeature).acknowledgeDeprecation) -}}
+{{- fail "volume-modifier-for-k8s is deprecated. Use VolumeAttributesClass to modify volumes. To continue using the sidecar, set controller.volumeModificationFeature.acknowledgeDeprecation=true. This feature will be removed entirely in releases after January 31st, 2027." -}}
+{{- end -}}
 {{- if not .Values.nodeComponentOnly -}}
 # Controller Service
 kind: Deployment
@@ -450,6 +453,7 @@ spec:
           image: {{ printf "%s%s:%s" (default "" .Values.image.containerRegistry) .Values.sidecars.volumemodifier.image.repository .Values.sidecars.volumemodifier.image.tag | quote }}
           imagePullPolicy: {{ default .Values.image.pullPolicy .Values.sidecars.volumemodifier.image.pullPolicy | quote }}
           args:
+            - --acknowledge-deprecation
             {{- if not (regexMatch "(-timeout)" (join " " .Values.sidecars.volumemodifier.additionalArgs)) }}
             - --timeout=60s
             {{- end }}

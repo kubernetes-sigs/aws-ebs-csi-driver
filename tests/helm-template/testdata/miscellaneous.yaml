@@ -15,6 +15,7 @@
 controller:
   volumeModificationFeature:
     enabled: true
+    acknowledgeDeprecation: true
   volumes:
     - name: extra-volume
       configMap:

@@ -186,7 +186,7 @@ sidecars:
     image:
       pullPolicy: IfNotPresent
       repository: public.ecr.aws/ebs-csi-driver/volume-modifier-for-k8s
-      tag: "v0.9.6-eksbuild.7"
+      tag: "v0.10.0-eksbuild.1"
     leaderElection:
       enabled: true
       # Optional values to tune lease behavior.
@@ -246,6 +246,7 @@ controller:
   batching: true
   volumeModificationFeature:
     enabled: false
+    acknowledgeDeprecation: false
   # Enable support for node-local volumes that use pre-attached EBS volumes
   enableNodeLocalVolumes: false
   # Additional parameters provided by aws-ebs-csi-driver controller.
