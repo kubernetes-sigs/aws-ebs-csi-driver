@@ -1,0 +1,68 @@
+# Copyright 2026 The Kubernetes Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the 'License');
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an 'AS IS' BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keeps the Optimize Drives service (defragsvc) running on Windows nodes during
+# the e2e tests, to avoid a Windows Server 2025 bug.
+#
+# If a storage request starts defragsvc while a volume is still a raw
+# partition, Get-PartitionSupportedSize on that volume fails with StorageWMI 4
+# (0x89000003) after it is formatted, until defragsvc restarts. defragsvc starts
+# on demand and stops 180 seconds after its last request. Without this, the
+# first NodeExpandVolume on a node can start it while another test's volume is
+# being staged, and expanding that volume then fails on every retry.
+#
+# The init container starts defragsvc before any test volume exists. The main
+# container sends it a request every 60 seconds so that it never stops.
+#
+# run.sh sets the image to the driver's Windows node image, which every Windows
+# node already has.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: windows-defragsvc
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: windows-defragsvc
+  template:
+    metadata:
+      labels:
+        app: windows-defragsvc
+    spec:
+      nodeSelector:
+        kubernetes.io/os: windows
+      tolerations:
+        - operator: Exists
+      securityContext:
+        windowsOptions:
+          hostProcess: true
+          runAsUserName: "NT AUTHORITY\\SYSTEM"
+      hostNetwork: true
+      initContainers:
+        - name: start
+          image: aws-ebs-csi-driver
+          command:
+            - C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+            - -NoProfile
+            - -Command
+            - Get-PartitionSupportedSize -DriveLetter C | Out-Null
+      containers:
+        - name: keep-running
+          image: aws-ebs-csi-driver
+          command:
+            - C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+            - -NoProfile
+            - -Command
+            - while ($true) { Start-Sleep -Seconds 60; Get-PartitionSupportedSize -DriveLetter C | Out-Null }

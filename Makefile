@@ -186,15 +186,14 @@ e2e/external-fips: bin/helm bin/kubetest2
 e2e/external-windows: bin/helm bin/kubetest2
 	WINDOWS=true \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
-	GINKGO_PARALLEL=15 \
+	GINKGO_PARALLEL=30 \
 	EBS_INSTALL_SNAPSHOT="false" \
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-windows-fips
 e2e/external-windows-fips: bin/helm bin/kubetest2
 	WINDOWS=true \
-	GINKGO_FOCUS="$(GINKGO_FIPS_VOLUME_FOCUS)" \
-	GINKGO_WINDOWS_VOLUME_EXPAND_FOCUS="$(GINKGO_FIPS_EXPAND_FOCUS)" \
+	GINKGO_FOCUS="$(GINKGO_FIPS_VOLUME_FOCUS)|$(GINKGO_FIPS_EXPAND_FOCUS)" \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
 	EBS_INSTALL_SNAPSHOT="false" \
 	HELM_EXTRA_FLAGS="--set=fips=true,sidecars.metadataLabeler.enabled=true" \
@@ -205,7 +204,7 @@ e2e/external-windows-hostprocess: bin/helm bin/kubetest2
 	WINDOWS_HOSTPROCESS=true \
 	WINDOWS=true \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
-	GINKGO_PARALLEL=15 \
+	GINKGO_PARALLEL=30 \
 	EBS_INSTALL_SNAPSHOT="false" \
 	./hack/e2e/run.sh
 
