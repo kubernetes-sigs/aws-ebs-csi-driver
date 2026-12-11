@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientset "k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
@@ -99,22 +100,34 @@ func WaitForPvToResize(c clientset.Interface, ns *v1.Namespace, pvName string, d
 
 // ResizeTestPvc increases size of given `TestPersistentVolumeClaim` by specified Gigabytes.
 func ResizeTestPvc(client clientset.Interface, namespace *v1.Namespace, testPvc *TestPersistentVolumeClaim, sizeIncreaseGi int32) (updatedSize resource.Quantity) {
-	framework.Logf("getting pvc name: %v", testPvc.persistentVolumeClaim.Name)
-	pvc, _ := client.CoreV1().PersistentVolumeClaims(namespace.Name).Get(context.TODO(), testPvc.persistentVolumeClaim.Name, metav1.GetOptions{})
-
-	IncreasePvcObjectStorage(pvc, sizeIncreaseGi)
-
-	framework.Logf("updating the pvc object")
-	updatedPvc, err := client.CoreV1().PersistentVolumeClaims(namespace.Name).Update(context.TODO(), pvc, metav1.UpdateOptions{})
-	if err != nil {
-		framework.ExpectNoError(err, fmt.Sprintf("fail to resize pvc(%s): %v", pvc.Name, err))
-	}
+	updatedPvc, err := updatePvc(client, namespace.Name, testPvc.persistentVolumeClaim.Name, func(pvc *v1.PersistentVolumeClaim) {
+		IncreasePvcObjectStorage(pvc, sizeIncreaseGi)
+	})
+	framework.ExpectNoError(err, "failed to resize PVC %q", testPvc.persistentVolumeClaim.Name)
 	updatedSize = updatedPvc.Spec.Resources.Requests["storage"]
 
 	framework.Logf("checking the resizing PV result")
 	err = WaitForPvToResize(client, namespace, updatedPvc.Spec.VolumeName, updatedSize, DefaultResizeTimout, DefaultK8sAPIPollingInterval)
 	framework.ExpectNoError(err)
 	return updatedSize
+}
+
+func updatePvc(client clientset.Interface, namespace, name string, mutate func(*v1.PersistentVolumeClaim)) (*v1.PersistentVolumeClaim, error) {
+	var updatedPvc *v1.PersistentVolumeClaim
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		framework.Logf("getting pvc name: %v", name)
+		pvc, err := client.CoreV1().PersistentVolumeClaims(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		mutate(pvc)
+
+		framework.Logf("updating the pvc object")
+		updatedPvc, err = client.CoreV1().PersistentVolumeClaims(namespace).Update(context.TODO(), pvc, metav1.UpdateOptions{})
+		return err
+	})
+	return updatedPvc, err
 }
 
 // AnnotatePvc annotates supplied k8s pvc object with supplied annotations.
