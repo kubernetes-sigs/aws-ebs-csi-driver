@@ -1,3 +1,111 @@
+# v1.70.0
+
+## Changes by Kind
+
+### Urgent Upgrade Notes
+*(No, really, you MUST read this before you upgrade)*
+
+The `volume-modifier-for-k8s` container is nearing end of life and will no longer be supported after January 31st, 2027: https://github.com/awslabs/volume-modifier-for-k8s/issues/46
+
+The EBS CSI Driver Chart will fail to render if `controller.volumeModificationFeature.enabled` is `true`. To temporarily re-enable the feature, set Helm parameter `controller.volumeModificationFeature.acknowledgeDeprecation=true`. This feature will be removed entirely in releases after January 31st, 2027. ([#3178](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3178), [@ConnorJC3](https://github.com/ConnorJC3))
+
+### Bug or Regression
+
+- Fix Windows volume operations failing on nodes running csi-proxy v1.3.0 or later. ([#3138](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3138), [@torredil](https://github.com/torredil))
+- Poll attachment state more frequently during slow attach and detach operations so the driver detects completion sooner. ([#3154](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3154), [@ElijahQuinones](https://github.com/ElijahQuinones))
+
+### Other (Cleanup or Flake)
+
+- Scope down container permissions and reduce attack surface. ([#3130](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3130), [@ConnorJC3](https://github.com/ConnorJC3))
+
+## Dependencies
+
+<details><summary>Added</summary>
+
+- github.com/cenkalti/backoff/v7: [v7.0.3](https://github.com/cenkalti/backoff/tree/v7.0.3)
+- go.opentelemetry.io/otel/log/global: v1.48.0
+
+</details>
+
+<details><summary>Changed</summary>
+
+- cloud.google.com/go/compute/metadata: v0.9.0 → v0.10.0
+- github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp: [v1.35.0 → v1.38.0](https://github.com/GoogleCloudPlatform/opentelemetry-operations-go/compare/v1.35.0...v1.38.0)
+- github.com/aws/aws-sdk-go-v2: [v1.49.0 → v1.49.1](https://github.com/aws/aws-sdk-go-v2/compare/v1.49.0...v1.49.1)
+- github.com/aws/aws-sdk-go-v2/config: [v1.33.24 → v1.33.30](https://github.com/aws/aws-sdk-go-v2/compare/v1.33.24...v1.33.30)
+- github.com/aws/aws-sdk-go-v2/credentials: [v1.21.6 → v1.21.11](https://github.com/aws/aws-sdk-go-v2/compare/v1.21.6...v1.21.11)
+- github.com/aws/aws-sdk-go-v2/feature/ec2/imds: [v1.20.12 → v1.20.13](https://github.com/aws/aws-sdk-go-v2/compare/v1.20.12...v1.20.13)
+- github.com/aws/aws-sdk-go-v2/internal/configsources: [v1.5.15 → v1.5.16](https://github.com/aws/aws-sdk-go-v2/compare/v1.5.15...v1.5.16)
+- github.com/aws/aws-sdk-go-v2/internal/endpoints/v2: [v2.8.15 → v2.8.16](https://github.com/aws/aws-sdk-go-v2/compare/v2.8.15...v2.8.16)
+- github.com/aws/aws-sdk-go-v2/internal/v4a: [v1.5.15 → v1.5.16](https://github.com/aws/aws-sdk-go-v2/compare/v1.5.15...v1.5.16)
+- github.com/aws/aws-sdk-go-v2/service/ec2: [v1.352.0 → v1.354.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.352.0...v1.354.0)
+- github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding: [v1.13.27 → v1.13.28](https://github.com/aws/aws-sdk-go-v2/compare/v1.13.27...v1.13.28)
+- github.com/aws/aws-sdk-go-v2/service/internal/presigned-url: [v1.14.15 → v1.14.16](https://github.com/aws/aws-sdk-go-v2/compare/v1.14.15...v1.14.16)
+- github.com/aws/aws-sdk-go-v2/service/sagemaker: [v1.294.1 → v1.297.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.294.1...v1.297.0)
+- github.com/aws/aws-sdk-go-v2/service/signin: [v1.14.3 → v1.15.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.14.3...v1.15.0)
+- github.com/aws/aws-sdk-go-v2/service/sso: [v1.39.8 → v1.40.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.39.8...v1.40.0)
+- github.com/aws/aws-sdk-go-v2/service/ssooidc: [v1.44.8 → v1.45.0](https://github.com/aws/aws-sdk-go-v2/compare/v1.44.8...v1.45.0)
+- github.com/aws/aws-sdk-go-v2/service/sts: [v1.53.3 → v1.56.1](https://github.com/aws/aws-sdk-go-v2/compare/v1.53.3...v1.56.1)
+- github.com/aws/smithy-go: [v1.28.12 → v1.29.0](https://github.com/aws/smithy-go/compare/v1.28.12...v1.29.0)
+- github.com/awslabs/volume-modifier-for-k8s: [v0.9.6 → v0.10.0](https://github.com/awslabs/volume-modifier-for-k8s/compare/v0.9.6...v0.10.0)
+- github.com/envoyproxy/go-control-plane/envoy: [e6e3fd9 → 9c4befd](https://github.com/envoyproxy/go-control-plane/compare/e6e3fd9...9c4befd)
+- github.com/go-jose/go-jose/v4: [v4.1.4 → v4.1.5](https://github.com/go-jose/go-jose/compare/v4.1.4...v4.1.5)
+- github.com/go-openapi/jsonpointer: [v1.0.3 → v1.0.4](https://github.com/go-openapi/jsonpointer/compare/v1.0.3...v1.0.4)
+- github.com/go-openapi/swag: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/cmdutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/conv: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/fileutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/jsonutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/jsonutils/fixtures_test: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/loading: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/mangling: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/netutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/pools: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/stringutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/typeutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/swag/yamlutils: [v0.29.2 → v0.29.3](https://github.com/go-openapi/swag/compare/v0.29.2...v0.29.3)
+- github.com/go-openapi/testify/enable/yaml/v2: [v2.7.0 → v2.8.1](https://github.com/go-openapi/testify/compare/v2.7.0...v2.8.1)
+- github.com/google/gnostic-models: [v0.7.1 → v0.7.3](https://github.com/google/gnostic-models/compare/v0.7.1...v0.7.3)
+- github.com/moby/sys/mountinfo: [v0.7.3 → v0.8.0](https://github.com/moby/sys/compare/v0.7.3...v0.8.0)
+- github.com/onsi/ginkgo/v2: [v2.34.0 → v2.35.0](https://github.com/onsi/ginkgo/compare/v2.34.0...v2.35.0)
+- github.com/spiffe/go-spiffe/v2: [v2.8.1 → v2.8.2](https://github.com/spiffe/go-spiffe/compare/v2.8.1...v2.8.2)
+- go.opentelemetry.io/contrib/detectors/gcp: v1.45.0 → v1.46.0
+- go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc: v0.72.0 → v0.73.0
+- go.opentelemetry.io/otel: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/exporters/otlp/otlptrace: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/log: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/metric: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/sdk: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/sdk/metric: v1.47.0 → v1.48.0
+- go.opentelemetry.io/otel/trace: v1.47.0 → v1.48.0
+- go.opentelemetry.io/proto/otlp: v1.11.1 → v1.12.0
+- golang.org/x/crypto: v0.59.0 → v0.61.0
+- golang.org/x/net: v0.63.0 → v0.65.0
+- golang.org/x/sys: v0.50.0 → v0.51.0
+- golang.org/x/term: v0.48.0 → v0.49.0
+- golang.org/x/text: v0.44.0 → v0.45.0
+- google.golang.org/genproto/googleapis/api: 828f6ef → ec42e8b
+- google.golang.org/genproto/googleapis/rpc: 828f6ef → ec42e8b
+- google.golang.org/grpc: v1.85.0 → v1.86.0
+- k8s.io/api: v0.37.3 → v0.37.4
+- k8s.io/apimachinery: v0.37.3 → v0.37.4
+- k8s.io/client-go: v0.37.3 → v0.37.4
+- k8s.io/component-base: v0.37.3 → v0.37.4
+- k8s.io/csi-translation-lib: v0.37.0 → v0.37.4
+- k8s.io/kubectl: v0.37.0 → v0.37.4
+- k8s.io/mount-utils: v0.37.3 → v0.37.4
+- k8s.io/streaming: v0.37.3 → v0.37.4
+- k8s.io/utils: ca04ba5 → 0fdc4ec
+
+</details>
+
+<details><summary>Removed</summary>
+
+- github.com/go-openapi/swag/jsonname: [v0.29.1](https://github.com/go-openapi/swag/tree/v0.29.1)
+
+</details>
+
 # v1.69.0
 
 ## Changes by Kind

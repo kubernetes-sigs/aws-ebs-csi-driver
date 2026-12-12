@@ -1,5 +1,33 @@
 # Helm chart
 
+## 2.70.0
+
+### Urgent Upgrade Notes
+*(No, really, you MUST read this before you upgrade)*
+
+- Helm parameter `node.probeDirVolume` has been removed. If you were customizing this parameter, remove it from your configuration before installing or upgrading.
+
+  `node.probeDirVolume` enabled customizing the `emptyDir` volume used for the previous exec-based `node-driver-registrar` probe. The exec-based probe is no longer used, and the parameter has been an effective no-op for several driver releases. ([#3130](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3130), [@ConnorJC3](https://github.com/ConnorJC3))
+
+- The `volume-modifier-for-k8s` container is nearing end of life and will no longer be supported after January 31st, 2027: https://github.com/awslabs/volume-modifier-for-k8s/issues/46
+
+  The EBS CSI Driver Chart will fail to render if `controller.volumeModificationFeature.enabled` is `true`. To temporarily re-enable the feature, set Helm parameter `controller.volumeModificationFeature.acknowledgeDeprecation=true`. This feature will be removed entirely in releases after January 31st, 2027. ([#3178](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3178), [@ConnorJC3](https://github.com/ConnorJC3))
+
+### Bug or Regression
+
+- Fix the Helm chart ignoring `sidecars.resizer.leaderElection.enabled: false`, and allow the documented `leaseDuration`, `renewDeadline` and `retryPeriod` leader election values in the chart schema. ([#3101](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3101), [@lbarrosby](https://github.com/lbarrosby))
+
+### Dependencies
+ - Bumped EBS CSI Driver to `v1.70.0`
+ - Bumped `csi-attacher` to `v4.13.1-eksbuild.1`
+ - Bumped `csi-external-health-monitor-controller` to `v0.19.0-eksbuild.7`
+ - Bumped `csi-node-driver-registrar` to `v2.18.1-eksbuild.1`
+ - Bumped `csi-provisioner` to `v6.4.1-eksbuild.1`
+ - Bumped `csi-resizer` to `v2.3.1-eksbuild.1`
+ - Bumped `csi-snapshotter` to `v8.7.1-eksbuild.1`
+ - Bumped `livenessprobe` to `v2.20.1-eksbuild.1`
+ - Bumped `volume-modifier-for-k8s` to `v0.10.0-eksbuild.1`
+
 ## 2.69.0
 ### Dependencies
  - Bumped EBS CSI Driver to `v1.69.0`
