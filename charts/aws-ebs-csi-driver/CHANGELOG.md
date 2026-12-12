@@ -1,5 +1,17 @@
 # Helm chart
 
+## 2.69.1
+### Dependencies
+ - Bumped EBS CSI Driver to `v1.69.1`
+ - Bumped `csi-attacher` to `v4.13.1-eksbuild.1`
+ - Bumped `csi-external-health-monitor-controller` to `v0.19.0-eksbuild.7`
+ - Bumped `csi-node-driver-registrar` to `v2.18.1-eksbuild.1`
+ - Bumped `csi-provisioner` to `v6.4.1-eksbuild.1`
+ - Bumped `csi-resizer` to `v2.3.1-eksbuild.1`
+ - Bumped `csi-snapshotter` to `v8.7.1-eksbuild.1`
+ - Bumped `livenessprobe` to `v2.20.1-eksbuild.1`
+ - Bumped `volume-modifier-for-k8s` to `v0.10.0-eksbuild.1`
+
 ## 2.69.0
 ### Dependencies
  - Bumped EBS CSI Driver to `v1.69.0`
