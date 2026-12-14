@@ -107,6 +107,10 @@ fi
 
 if [[ "${HELM_CT_TEST}" == true ]]; then
   loudecho "Test and lint Helm chart with chart-testing"
+  HELM_CT_SET_ARGS="--set=node.tolerateAllTaints=false,controller.userAgentExtra=helm-test-dev"
+  if [[ -z "${HELM_USE_DEFAULT_IMAGE+x}" ]]; then
+    HELM_CT_SET_ARGS+=",image.repository=${IMAGE_NAME},image.tag=${IMAGE_TAG}"
+  fi
   if [ -n "${PROW_JOB_ID:-}" ]; then
     # Prow-specific setup
     # Required becuase chart_testing ALWAYS needs a remote
@@ -132,7 +136,7 @@ if [[ "${HELM_CT_TEST}" == true ]]; then
 
   KUBECONFIG="$KUBECONFIG" PATH="${BIN}:${PATH}" "${BIN}/ct" lint-and-install \
     --config="${BASE_DIR}/../../tests/ct-config.yaml" \
-    --helm-extra-set-args="--set=image.repository=${IMAGE_NAME},image.tag=${IMAGE_TAG},node.tolerateAllTaints=false,controller.userAgentExtra=helm-test-dev"
+    --helm-extra-set-args="${HELM_CT_SET_ARGS}"
   TEST_PASSED=$?
 
   if kill -0 $LOG_STREAM_PID 2>/dev/null; then
