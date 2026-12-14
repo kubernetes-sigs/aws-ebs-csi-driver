@@ -10,6 +10,8 @@
   "schedule": ["* 0-7 * * 1,5"],
   "timezone": "America/New_York",
   "prConcurrentLimit": 5,
+  "prHourlyLimit": 10,
+  "branchConcurrentLimit": 10,
   "separateMajorMinor": false,
   "separateMultipleMajor": false,
   "groupSingleUpdates": true,
