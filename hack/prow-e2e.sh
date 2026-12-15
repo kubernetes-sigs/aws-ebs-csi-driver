@@ -105,6 +105,37 @@ export KOPS_BUCKET=${KOPS_BUCKET:-"k8s-kops-csi-shared-e2e"}
 # Always use us-west-2 in CI, no matter where the local client is
 export AWS_REGION=us-west-2
 
+# Check if the PR being tested changed the Chart version. If it did, we assume this is a
+# master branch cherry-pick PR, and test the published image instead of building one.
+function chart_version_changed() {
+  [[ ${JOB_TYPE:-} == presubmit && ${PULL_BASE_REF:-} == master && -n ${PULL_BASE_SHA:-} ]] || return 1
+
+  local chart=charts/aws-ebs-csi-driver/Chart.yaml
+  local version base_chart base_version
+  version=$(yq -er '.version' "${chart}") || return 1
+  base_chart=$(git show "${PULL_BASE_SHA}:${chart}") || return 1
+  base_version=$(yq -er '.version' - <<<"${base_chart}") || return 1
+  [[ ${version} != "${base_version}" ]]
+}
+
+function wait_for_published_image() {
+  local image
+  make bin/helm || return 1
+  image=$(
+    set -o pipefail
+    bin/helm template ebs-csi charts/aws-ebs-csi-driver --show-only templates/controller.yaml |
+      yq -er 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "ebs-plugin").image'
+  ) || return 1
+
+  echo "Waiting up to one hour for ${image} to become available"
+  # Keep timeout in the background job's process group so cleanup can stop it.
+  exec timeout --verbose --kill-after=10s 1h bash -c '
+    until docker manifest inspect "$1" >/dev/null 2>&1; do
+      sleep 30
+    done
+  ' -- "${image}"
+}
+
 # Enable bash job control so we can reliably kill running jobs if Prow aborts.
 set -m
 function cleanup() {
@@ -121,7 +152,13 @@ trap 'cleanup; exit 1' TERM
 
 make cluster/create &
 PIDS[1]=$!
-make cluster/image &
+if chart_version_changed; then
+  echo "Detected master branch release PR - using published image!"
+  export HELM_USE_DEFAULT_IMAGE=true
+  wait_for_published_image &
+else
+  make cluster/image &
+fi
 PIDS[2]=$!
 # Installing kubetest2 takes surprisingly long and blocks make e2e/${TEST}
 # Thus, to speed up CI, preinstall it while creating the cluster/image
