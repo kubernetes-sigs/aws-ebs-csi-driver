@@ -89,7 +89,7 @@ test/coverage:
 	rm cover.out filtered_cover.out
 
 .PHONY: tools
-tools: bin/aws bin/ct bin/eksctl bin/ginkgo bin/golangci-lint bin/gomplate bin/helm bin/kops bin/kubetest2 bin/kustomize bin/mockgen bin/shfmt
+tools: bin/aws bin/crane bin/ct bin/eksctl bin/ginkgo bin/golangci-lint bin/gomplate bin/helm bin/kops bin/kubetest2 bin/kustomize bin/mockgen bin/shfmt
 
 .PHONY: update
 update: update/gofix update/gofmt update/golangci-fix update/kustomize update/mockgen update/gomod update/shfmt update/generate-license-header
@@ -221,34 +221,22 @@ e2e/helm-ct: bin/helm bin/ct
 ## Release scripts
 # Targets run as part of performing a release
 
-.PHONY: update-truth-sidecars
-update-truth-sidecars: hack/release-scripts/get-latest-sidecar-images
-	./hack/release-scripts/get-latest-sidecar-images
-
-.PHONY: generate-sidecar-tags
-generate-sidecar-tags: update-truth-sidecars charts/aws-ebs-csi-driver/values.yaml deploy/kubernetes/overlays/stable/gcr/kustomization.yaml hack/release-scripts/generate-sidecar-tags
-	./hack/release-scripts/generate-sidecar-tags
-
-.PHONY: update-sidecar-dependencies
-update-sidecar-dependencies: update-truth-sidecars generate-sidecar-tags update/kustomize
-
-.PHONY: update-image-dependencies
-update-image-dependencies: update-sidecar-dependencies
-	./hack/release-scripts/update-e2e-images
+.PHONY: update-images
+update-images: bin/crane
+	./hack/release-scripts/update-images.sh
+	$(MAKE) update/kustomize
 
 .PHONY: update-ci-dependencies
 update-ci-dependencies:
 	./hack/update-ci-dependencies
 
-# Prepare a release: upgrade Go and Go dependencies, refresh Dockerfile base
-# image and sidecar digests/tags, regenerate all generated files, and run unit
-# tests and the vulnerability scan. Leaves a diff ready to be committed.
+# Prepare a release: upgrade Go and Go dependencies, update images, regenerate
+# files, and run unit tests, verification, and the vulnerability scan.
 .PHONY: pre-release
-pre-release:
+pre-release: bin/crane
 	go get -u ./... go@latest
 	go -C ./tests/e2e get -u ./... go@latest
-	./hack/release-scripts/update-base-images
-	$(MAKE) update-sidecar-dependencies
+	./hack/release-scripts/update-images.sh
 	$(MAKE) update
 	$(MAKE) test
 	$(MAKE) verify

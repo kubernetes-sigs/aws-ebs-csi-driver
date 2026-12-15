@@ -20,6 +20,8 @@ readonly PKG_ROOT="$(git rev-parse --show-toplevel)"
 
 # https://github.com/aws/aws-cli/tags
 AWSCLI_VERSION="2.44.0"
+# https://github.com/google/go-containerregistry
+CRANE_VERSION="v0.22.1"
 # https://github.com/helm/chart-testing
 CT_VERSION="v3.15.0"
 # https://github.com/eksctl-io/eksctl
@@ -120,6 +122,12 @@ function install_aws() {
   rm -rf "${INSTALL_PATH}/aws-cli" "${INSTALL_PATH}/aws"
   "${TEMP_PATH}/aws/install" --install-dir "${INSTALL_PATH}/aws-cli" --bin-dir "${INSTALL_PATH}"
   rm -rf "${TEMP_PATH}"
+}
+
+function install_crane() {
+  INSTALL_PATH="${1}"
+
+  install_go "${INSTALL_PATH}" "github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}"
 }
 
 function install_ct() {

@@ -233,7 +233,7 @@ Test the EBS CSI Driver Helm chart via the [Helm `chart-testing` tool](https://g
 
 ### `make pre-release`
 
-Performs the in-repo preparation for a driver release: upgrades Go and Go dependencies (root and `tests/e2e` modules), refreshes the Dockerfile base image and sidecar digests and tags, regenerates all generated files (`make update`), and runs the unit tests and the vulnerability scan (`make security`). Leaves a diff ready to be committed as the pre-release PR.
+Prepares the repository for a driver release. Upgrades Go and the dependencies in the root and `tests/e2e` modules, refreshes images and sidecar RBAC, regenerates files, and runs the unit tests, verification, and vulnerability scan.
 
 ### `make post-release`
 
@@ -247,18 +247,6 @@ The changelog entries are drafts: review and edit them (release summary, urgent 
 GITHUB_TOKEN="ghp_..." make post-release NEW_VERSION=v1.64.0
 ```
 
-### 'make update-image-dependencies'
+### `make update-images`
 
-Convenience target to perform all image updates (including sidecars, kubekins-e2e-v2, and gcb-docker-gcloud). This is the primary target to use unless more granular control is needed.
-
-### `make update-sidecar-dependencies`
-
-Convenience target to perform all sidecar updates and regenerate the manifests. 
-
-### `make update-truth-sidecars`
-
-Retrieves the latest sidecar container images and creates or updates `hack/release-scripts/image-digests.yaml`.
-
-### `make generate-sidecar-tags`
-
-Updates the Kustomize and Helm sidecar tags with the values from `hack/release-scripts/image-digests.yaml`.
+Updates the Dockerfile base images, sidecar tags in Helm and the GCR overlay, and pinned Helm tester and Cloud Build images. Copies sidecar RBAC rules from the matching upstream releases and regenerates the Kubernetes manifests.
