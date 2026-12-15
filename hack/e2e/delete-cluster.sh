@@ -33,7 +33,9 @@ if [[ "${CLUSTER_TYPE}" == "kops" ]]; then
   timed "Cluster deletion" kops_delete_cluster \
     "${BIN}/kops" \
     "${CLUSTER_NAME}" \
-    "s3://${KOPS_BUCKET}"
+    "s3://${KOPS_BUCKET}" \
+    "${BIN}/aws" \
+    "${AWS_REGION}"
 elif [[ "${CLUSTER_TYPE}" == "eksctl" ]]; then
   timed "Cluster deletion" eksctl_delete_cluster \
     "${BIN}/eksctl" \

@@ -118,7 +118,7 @@
       "managerFilePatterns": ["/^hack/tools/install\\.sh$/"],
       "matchStrings": ["# https://github\\.com/(?<depName>[\\w-]+/[\\w.-]+)(?:/tags)?(?:\\r?\\n#[^\\r\\n]*)*\\r?\\n[A-Z_]+_VERSION=\"v?(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[^\"]+)?)\""],
       "datasourceTemplate": "github-tags",
-      "extractVersionTemplate": "^v?(?<version>\\d+\\.\\d+\\.\\d+(?:-[\\w.-]+)?)$"
+      "extractVersionTemplate": "^(?:v|jq-)?(?<version>\\d+\\.\\d+\\.\\d+(?:-[\\w.-]+)?)$"
     },
     {
       "description": "Go vulnerability scanner",

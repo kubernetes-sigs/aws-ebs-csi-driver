@@ -75,7 +75,7 @@ function build_and_push() {
 
 if [[ "${CREATE_MISSING_ECR_REPO}" == true ]]; then
   REPO_CHECK=$(aws ecr describe-repositories --region "${AWS_REGION}")
-  if [ $(jq ".repositories | map(.repositoryName) | index(\"${IMAGE_NAME##*/}\")" <<<"${REPO_CHECK}") == "null" ]; then
+  if [ $("${BIN}/jq" ".repositories | map(.repositoryName) | index(\"${IMAGE_NAME##*/}\")" <<<"${REPO_CHECK}") == "null" ]; then
     aws ecr create-repository --region "${AWS_REGION}" --repository-name aws-ebs-csi-driver >/dev/null
   fi
 fi
