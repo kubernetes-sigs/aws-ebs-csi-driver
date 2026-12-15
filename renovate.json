@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "baseBranchPatterns": ["$default", "release-1.70", "release-1.69"],
   "enabledManagers": ["gomod", "dockerfile", "github-actions", "cloudbuild", "pip_requirements", "custom.regex"],
   "ignorePaths": ["**/node_modules/**", "**/bower_components/**", "**/vendor/**", "**/examples/**", "**/__fixtures__/**"],
   "labels": ["dependencies", "ok-to-test", "lgtm", "approved"],

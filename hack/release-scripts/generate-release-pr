@@ -24,7 +24,7 @@ log() {
 }
 
 check_dependencies() {
-  local readonly dependencies=("yq" "git" "sed")
+  local readonly dependencies=("yq" "jq" "git" "sed")
 
   for cmd in "${dependencies[@]}"; do
     if ! command -v "${cmd}" &>/dev/null; then
@@ -135,7 +135,38 @@ update_chart_and_overlays() {
   ) >"/dev/null"
 }
 
+update_renovate_branches() {
+  local branches latest previous updated
+  branches=$(
+    git ls-remote --heads --sort=-version:refname https://github.com/kubernetes-sigs/aws-ebs-csi-driver.git 'refs/heads/release-*' |
+      awk '$2 ~ /^refs\/heads\/release-[0-9]+[.][0-9]+$/ && count < 2 {
+        sub(/^refs\/heads\//, "", $2)
+        printf "%s ", $2
+        count++
+      }'
+  )
+  read -r latest previous <<<"${branches}"
+  if [[ -z ${previous} ]]; then
+    log "Could not find two upstream release branches"
+    return 1
+  fi
+
+  local config="${ROOT_DIRECTORY}/renovate.json"
+  updated=$(
+    jq --arg latest "${latest}" --arg previous "${previous}" '
+      ["$default", $latest, $previous] as $branches
+      | select(.baseBranchPatterns != $branches)
+      | .baseBranchPatterns = $branches
+    ' "${config}"
+  )
+  if [[ -n ${updated} ]]; then
+    log "Updating Renovate release branches to ${latest} and ${previous}"
+    printf '%s\n' "${updated}" >"${config}"
+  fi
+}
+
 update_upstream_repo() {
+  update_renovate_branches
   update_makefile
   update_chart_and_overlays
   update_readme

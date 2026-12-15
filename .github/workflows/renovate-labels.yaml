@@ -45,7 +45,7 @@ jobs:
               return;
             }
             const labels = ['lgtm'];
-            if (pr.head.ref !== 'renovate/kubernetes-replacements') {
+            if (!pr.head.ref.endsWith('kubernetes-replacements')) {
               labels.push('approved');
             }
             const missingLabels = labels.filter(label =>
