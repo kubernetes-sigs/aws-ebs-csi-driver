@@ -20,6 +20,7 @@ readonly ROOT_DIRECTORY="$(git rev-parse --show-toplevel)"
 readonly INSTALL_SCRIPT="${ROOT_DIRECTORY}/hack/tools/install.sh"
 readonly -a VERSION_SOURCES=(
   "AWSCLI_VERSION aws/aws-cli"
+  "CRANE_VERSION google/go-containerregistry"
   "CT_VERSION helm/chart-testing"
   "EKSCTL_VERSION eksctl-io/eksctl"
   "GINKGO_VERSION onsi/ginkgo"
