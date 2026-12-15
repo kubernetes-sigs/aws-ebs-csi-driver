@@ -32,7 +32,7 @@ log() {
 }
 
 check_dependencies() {
-  local readonly dependencies=("yq" "grep" "git")
+  local readonly dependencies=("${YQ_BIN}" "grep" "git")
 
   for cmd in "${dependencies[@]}"; do
     if ! command -v "${cmd}" &>/dev/null; then
@@ -79,6 +79,7 @@ setup_vars() {
   export CHART_PATH="$ROOT_DIRECTORY/$CHART_DIRECTORY/Chart.yaml"
   export VALUES_PATH="$ROOT_DIRECTORY/$CHART_DIRECTORY/values.yaml"
   export RELEASE_NOTES_BIN="${RELEASE_NOTES_BIN:-$ROOT_DIRECTORY/bin/release-notes}"
+  YQ_BIN="$ROOT_DIRECTORY/bin/yq"
 }
 
 parse_args() {
@@ -123,10 +124,10 @@ generate_driver_changelog() {
 generate_sidecar_notes() {
   local previous_chart_version
   # The driver tag still references the previous chart version.
-  previous_chart_version=$(git -C "$ROOT_DIRECTORY" show "refs/tags/$NEW_DRIVER_VERSION:$CHART_DIRECTORY/Chart.yaml" | yq '.version' -) || return
+  previous_chart_version=$(git -C "$ROOT_DIRECTORY" show "refs/tags/$NEW_DRIVER_VERSION:$CHART_DIRECTORY/Chart.yaml" | "${YQ_BIN}" '.version' -) || return
 
   git -C "$ROOT_DIRECTORY" show "refs/tags/helm-chart-aws-ebs-csi-driver-$previous_chart_version:$CHART_DIRECTORY/values.yaml" |
-    yq eval-all '
+    "${YQ_BIN}" eval-all '
       (select(fileIndex == 0) | .sidecars) as $previous |
       select(fileIndex == 1) | .sidecars | to_entries[] |
       select(.value.image.tag != null and .value.image.tag != $previous[.key].image.tag) |
@@ -139,7 +140,7 @@ generate_sidecar_notes() {
 
 generate_chart_changelog() {
   local sidecar_notes=$1
-  chart_version=$(yq '.version' "$CHART_PATH")
+  chart_version=$("${YQ_BIN}" '.version' "$CHART_PATH")
   log "Prepending draft chart changelog entry for $chart_version"
 
   title_line=$(grep -n '^# Helm chart' "$CHART_CHANGELOG_PATH" | head -n 1 | cut -d: -f1)

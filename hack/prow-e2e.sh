@@ -19,7 +19,7 @@
 
 # Prevent race conditions by frontloading tool download
 # TODO: Find a way to lock pip installs to prevent pip concurrency bugs from hurting us
-make bin/aws
+make bin/aws bin/jq bin/yq || exit 1
 
 case ${1} in
 test-e2e-functional)
@@ -51,7 +51,7 @@ test-e2e-external-eks-oldest)
     --region "${AWS_REGION:-us-west-2}" \
     --cluster-type eks \
     --output json |
-    jq -r '[.clusterVersions[]
+    bin/jq -r '[.clusterVersions[]
             | select(.versionStatus == "STANDARD_SUPPORT" or .versionStatus == "EXTENDED_SUPPORT")
             | .clusterVersion]
            | sort_by(split(".") | map(tonumber))
@@ -112,9 +112,9 @@ function chart_version_changed() {
 
   local chart=charts/aws-ebs-csi-driver/Chart.yaml
   local version base_chart base_version
-  version=$(yq -er '.version' "${chart}") || return 1
+  version=$(bin/yq -er '.version' "${chart}") || return 1
   base_chart=$(git show "${PULL_BASE_SHA}:${chart}") || return 1
-  base_version=$(yq -er '.version' - <<<"${base_chart}") || return 1
+  base_version=$(bin/yq -er '.version' - <<<"${base_chart}") || return 1
   [[ ${version} != "${base_version}" ]]
 }
 
@@ -124,7 +124,7 @@ function wait_for_published_image() {
   image=$(
     set -o pipefail
     bin/helm template ebs-csi charts/aws-ebs-csi-driver --show-only templates/controller.yaml |
-      yq -er 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "ebs-plugin").image'
+      bin/yq -er 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "ebs-plugin").image'
   ) || return 1
 
   echo "Waiting up to one hour for ${image} to become available"

@@ -33,6 +33,59 @@ if [[ "${WINDOWS}" == "true" ]] && [[ "${CLUSTER_TYPE}" == "kops" ]]; then
   echo "Error: Windows clusters are not supported with kops. Please set CLUSTER_TYPE=eksctl when WINDOWS=true" >&2
   exit 1
 fi
+if [[ ${CLUSTER_TYPE} != kops && ${CLUSTER_TYPE} != eksctl ]]; then
+  echo "Cluster type ${CLUSTER_TYPE} is invalid, must be kops or eksctl" >&2
+  exit 1
+fi
+
+function shared_vpc_config() {
+  local zones stack details template
+  zones=$(tr ',' '\n' <<<"${ZONES}" | LC_ALL=C sort -u | paste -sd, -)
+  stack="ebs-csi-e2e-network-$(md5sum <<<"${zones}" | cut -c1-12)"
+  local aws=("${BIN}/aws" cloudformation --region "${AWS_REGION}")
+  local describe=(describe-stacks --stack-name "${stack}" --query 'Stacks[0]' --output json)
+
+  if ! details=$("${aws[@]}" "${describe[@]}" 2>&1); then
+    if [[ ${details} != *"Stack with id ${stack} does not exist"* ]]; then
+      echo "${details}" >&2
+      return 1
+    fi
+    template=$(ZONES="${zones}" "${BIN}/gomplate" -f "${BASE_DIR}/shared-vpc.yaml") || return 1
+    if ! details=$("${aws[@]}" create-stack --stack-name "${stack}" --template-body "${template}" \
+      --tags Key=Purpose,Value=EBS-CSI-E2E-Shared-Network Key=Shared,Value=Ignore Key=Janitor,Value=Ignore \
+      --on-failure DELETE 2>&1); then
+      if [[ ${details} != *"(AlreadyExistsException)"* ]]; then
+        echo "${details}" >&2
+        return 1
+      fi
+    fi
+    details='{}'
+  fi
+
+  if ! "${BIN}/jq" -e '.StackStatus | IN("CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE")' <<<"${details}" >/dev/null; then
+    echo "Waiting for shared VPC stack ${stack}" >&2
+    "${aws[@]}" wait stack-create-complete --stack-name "${stack}" || return 1
+    details=$("${aws[@]}" "${describe[@]}") || return 1
+  fi
+
+  "${BIN}/jq" -ce --arg zones "${zones}" '
+    (.Outputs | map({key: .OutputKey, value: .OutputValue}) | from_entries) as $outputs
+    | ($zones | split(",") | to_entries) as $zones
+    | def subnets($prefix):
+        [$zones[] | {key: .value, value: {id: $outputs[$prefix + (.key | tostring)]}}] | from_entries;
+      {id: $outputs.Vpc, subnets: {private: subnets("PrivateSubnet"), public: subnets("PublicSubnet")}}
+    | if .id == null or any(.subnets[][].id; . == null)
+      then error("Missing shared VPC stack outputs")
+      else .
+      end
+  ' <<<"${details}"
+}
+
+SHARED_VPC_CONFIG=""
+if [[ "${CLUSTER_TYPE}" == kops || -z "${OUTPOST_ARN}" ]]; then
+  SHARED_VPC_CONFIG=$(shared_vpc_config)
+fi
+export SHARED_VPC_CONFIG
 
 if [[ "${CLUSTER_TYPE}" == "kops" ]]; then
   BUCKET_CHECK=$("${BIN}/aws" s3api head-bucket --region us-east-1 --bucket "${KOPS_BUCKET}" 2>&1 || true)
@@ -61,9 +114,8 @@ if [[ "${CLUSTER_TYPE}" == "kops" ]]; then
     "${BASE_DIR}/kops/patch-node.yaml" \
     "s3://${KOPS_BUCKET}" \
     "${BIN}/gomplate" \
-    "${BIN}/aws" \
-    "${AWS_REGION}"
-elif [[ "${CLUSTER_TYPE}" == "eksctl" ]]; then
+    "${BIN}/yq"
+else
   timed "Cluster creation" eksctl_create_cluster \
     "$CLUSTER_NAME" \
     "${BIN}/eksctl" \
@@ -82,9 +134,6 @@ elif [[ "${CLUSTER_TYPE}" == "eksctl" ]]; then
     "${AMI_FAMILY}" \
     "${LINUX_AMI}" \
     "${WINDOWS_AMI}"
-else
-  echo "Cluster type ${CLUSTER_TYPE} is invalid, must be kops or eksctl" >&2
-  exit 1
 fi
 
 if [[ "$WINDOWS" == true ]]; then

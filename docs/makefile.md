@@ -7,7 +7,6 @@ The EBS CSI Driver comes with a Makefile that can be used to develop, build, tes
 The `Makefile` has the following dependencies:
 - `go`: https://go.dev/doc/install
 - `python` (may be named `python3`) and `pip`: https://www.python.org/downloads/
-- `jq`: https://github.com/jqlang/jq/releases
 - `kubectl`: https://kubernetes.io/docs/tasks/tools/#kubectl
 - `git`: https://git-scm.com/downloads
 - `docker` and `docker buildx`: https://docs.docker.com/get-docker/ and https://github.com/docker/buildx#installing
@@ -115,13 +114,6 @@ export OUTPOST_ARN="arn:aws:outposts:us-east-1:123456789012:outpost/op-0f39f7c0a
 export OUTPOST_INSTANCE_TYPE=c5.xlarge
 make cluster/create
 ```
-
-#### VPC Block Public Access
-
-Clusters work in accounts with [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (BPA) enabled:
-
-- `kops` clusters use private topology, so nodes and the control plane reach the internet through NAT. The utility subnets (API load balancer and NAT gateways) get a BPA exclusion, API access is left at the kops default.
-- `eksctl` nodegroups use private networking. Outpost nodegroups (`OUTPOST_ARN`) are not covered and have not been tested with BPA.
 
 ### `make cluster/image`
 

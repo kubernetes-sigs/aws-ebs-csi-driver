@@ -36,6 +36,8 @@ GOMPLATE_VERSION="v5.3.1"
 GOVULNCHECK_VERSION="v1.11.0"
 # https://github.com/helm/helm
 HELM_VERSION="v4.3.3"
+# https://github.com/jqlang/jq
+JQ_VERSION="1.8.2"
 # https://github.com/kubernetes/kops
 # Commit is preferred over version if non-empty, and can
 # be used to test new Kubernetes releases earlier
@@ -55,6 +57,8 @@ SHFMT_VERSION="v3.15.0"
 YAMALE_VERSION="6.1.0"
 # https://pypi.org/project/yamllint/
 YAMLLINT_VERSION="1.38.0"
+# https://github.com/mikefarah/yq
+YQ_VERSION="v4.55.1"
 
 OS="$(go env GOHOSTOS)"
 ARCH="$(go env GOHOSTARCH)"
@@ -178,6 +182,15 @@ function install_helm() {
   cp "$(dirname "${0}")/helm-runner.sh" "${INSTALL_PATH}/helm"
 }
 
+function install_jq() {
+  local platform="${OS}"
+  if [[ "${platform}" == darwin ]]; then
+    platform=macos
+  fi
+
+  install_binary "$1" "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-${platform}-${ARCH}" "jq"
+}
+
 function install_kops() {
   INSTALL_PATH="${1}"
 
@@ -219,6 +232,12 @@ function install_shfmt() {
   INSTALL_PATH="${1}"
 
   install_go "${INSTALL_PATH}" "mvdan.cc/sh/v3/cmd/shfmt@${SHFMT_VERSION}"
+}
+
+function install_yq() {
+  INSTALL_PATH="${1}"
+
+  install_binary "${INSTALL_PATH}" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_${OS}_${ARCH}" "yq"
 }
 
 # Utility functions

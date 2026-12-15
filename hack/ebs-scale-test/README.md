@@ -34,7 +34,7 @@ Additionally, please install the following commandline tools:
 - [gomplate](https://github.com/hairyhenderson/gomplate) - used to render configuration files based on environment variables.
 - [aws cli v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 - [eksctl](https://eksctl.io/installation/)
-- [jq](https://jqlang.org/download/)
+- `make`, Go, and Python to install the repository's pinned `jq`
 - [kubectl](https://kubernetes.io/docs/tasks/tools/#kubectl)
 - [prom2json](https://github.com/prometheus/prom2json)
 
