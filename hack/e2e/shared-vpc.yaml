@@ -1,0 +1,105 @@
+# Copyright 2026 The Kubernetes Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- $zones := strings.Split "," .Env.ZONES }}
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.223.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  {{- range $index, $zone := $zones }}
+  PublicSubnet{{ $index }}:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: {{ $zone }}
+      CidrBlock: 10.223.{{ math.Add 224 $index }}.0/24
+      Tags:
+        - Key: kubernetes.io/role/elb
+          Value: "1"
+  PrivateSubnet{{ $index }}:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: {{ $zone }}
+      CidrBlock: 10.223.{{ math.Mul 8 $index }}.0/21
+      Tags:
+        - Key: kubernetes.io/role/internal-elb
+          Value: "1"
+  PublicSubnetRouteTableAssociation{{ $index }}:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet{{ $index }}
+      RouteTableId: !Ref PublicRouteTable
+  PublicSubnetExclusion{{ $index }}:
+    Type: AWS::EC2::VPCBlockPublicAccessExclusion
+    Properties:
+      SubnetId: !Ref PublicSubnet{{ $index }}
+      InternetGatewayExclusionMode: allow-bidirectional
+  NatAddress{{ $index }}:
+    Type: AWS::EC2::EIP
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+  NatGateway{{ $index }}:
+    Type: AWS::EC2::NatGateway
+    DependsOn: PublicRoute
+    Properties:
+      SubnetId: !Ref PublicSubnet{{ $index }}
+      AllocationId: !GetAtt NatAddress{{ $index }}.AllocationId
+  PrivateRouteTable{{ $index }}:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  PrivateRoute{{ $index }}:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable{{ $index }}
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway{{ $index }}
+  PrivateSubnetRouteTableAssociation{{ $index }}:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet{{ $index }}
+      RouteTableId: !Ref PrivateRouteTable{{ $index }}
+  {{- end }}
+Outputs:
+  Vpc:
+    Value: !Ref Vpc
+  {{- range $index, $zone := $zones }}
+  PublicSubnet{{ $index }}:
+    Value: !Ref PublicSubnet{{ $index }}
+  PrivateSubnet{{ $index }}:
+    Value: !Ref PrivateSubnet{{ $index }}
+  {{- end }}

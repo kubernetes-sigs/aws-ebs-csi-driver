@@ -138,7 +138,7 @@ wait_for_wave_jobs_complete() {
   local wave=$1
   while true; do
     local complete
-    complete=$(kubectl get jobs -l "churn-wave=$wave" -o json | jq '[.items[] | select(.status.succeeded == 1)] | length')
+    complete=$(kubectl get jobs -l "churn-wave=$wave" -o json | "${JQ_BIN}" '[.items[] | select(.status.succeeded == 1)] | length')
     if ((complete >= REPLICAS)); then
       echo "Wave $wave: $complete/$REPLICAS Jobs complete"
       break
@@ -164,7 +164,7 @@ wait_for_churn_pvcs_to_delete() {
 wait_for_churn_pvs_to_delete() {
   while true; do
     local pv_count
-    pv_count=$(kubectl get pv -o json | jq '[.items[] | select(.spec.storageClassName == "ebs-volume-lifecycle-churn-test")] | length')
+    pv_count=$(kubectl get pv -o json | "${JQ_BIN}" '[.items[] | select(.spec.storageClassName == "ebs-volume-lifecycle-churn-test")] | length')
     if ((pv_count == 0)); then
       echo "All volume-lifecycle-churn-test PVs deleted"
       break

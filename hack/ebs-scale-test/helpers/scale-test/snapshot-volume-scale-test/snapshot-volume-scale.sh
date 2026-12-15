@@ -64,7 +64,7 @@ snapshot_scale_test() {
 
 wait_for_pvcs_bound() {
   while true; do
-    bound_pvc_count=$(kubectl get pvc -l app=snapshot-scale-test -o json | jq '.items | map(select(.status.phase == "Bound")) | length')
+    bound_pvc_count=$(kubectl get pvc -l app=snapshot-scale-test -o json | "${JQ_BIN}" '.items | map(select(.status.phase == "Bound")) | length')
     if [[ "$bound_pvc_count" -ge "$REPLICAS" ]]; then
       echo "All PVCs bound, proceeding..."
       break
@@ -97,7 +97,7 @@ EOF
 wait_for_snapshots_ready() {
   expected_REPLICAS=$((REPLICAS * SNAPSHOTS_PER_VOLUME))
   while true; do
-    ready_REPLICAS=$(kubectl get volumesnapshot -l app=snapshot-scale-test -o json | jq '.items | map(select(.status.readyToUse == true)) | length')
+    ready_REPLICAS=$(kubectl get volumesnapshot -l app=snapshot-scale-test -o json | "${JQ_BIN}" '.items | map(select(.status.readyToUse == true)) | length')
     if [[ "$ready_REPLICAS" -ge "$expected_REPLICAS" ]]; then
       echo "All snapshots ready to use, proceeding..."
       break
@@ -135,7 +135,7 @@ EOF
 
 wait_for_restored_pvcs_bound() {
   while true; do
-    bound_pvc_count=$(kubectl get pvc -l app=snapshot-scale-test,type=restored -o json | jq '.items | map(select(.status.phase == "Bound")) | length')
+    bound_pvc_count=$(kubectl get pvc -l app=snapshot-scale-test,type=restored -o json | "${JQ_BIN}" '.items | map(select(.status.phase == "Bound")) | length')
     if [[ "$bound_pvc_count" -ge "$REPLICAS" ]]; then
       echo "All restored PVCs bound, proceeding..."
       break
@@ -152,7 +152,7 @@ delete_snapshots() {
 
 wait_for_volume_snapshot_contents_deleted() {
   while true; do
-    snapshot_content_count=$(kubectl get volumesnapshotcontent -o json | jq '.items | map(select(.spec.volumeSnapshotRef.name | startswith("snapshot-volume-"))) | length')
+    snapshot_content_count=$(kubectl get volumesnapshotcontent -o json | "${JQ_BIN}" '.items | map(select(.spec.volumeSnapshotRef.name | startswith("snapshot-volume-"))) | length')
     if [[ "$snapshot_content_count" -eq 0 ]]; then
       echo "All VolumeSnapshotContents deleted, proceeding..."
       break
@@ -169,7 +169,7 @@ delete_pvcs() {
 
 wait_for_pvs_deleted() {
   while true; do
-    pv_count=$(kubectl get pv -o json | jq '.items | map(select(.spec.claimRef.name | startswith("snapshot-pvc-") or startswith("restored-pvc-"))) | length')
+    pv_count=$(kubectl get pv -o json | "${JQ_BIN}" '.items | map(select(.spec.claimRef.name | startswith("snapshot-pvc-") or startswith("restored-pvc-"))) | length')
     if [[ "$pv_count" -eq 0 ]]; then
       echo "All PVs deleted, proceeding..."
       break

@@ -32,7 +32,7 @@ log() {
 }
 
 check_dependencies() {
-  local readonly dependencies=("yq" "grep")
+  local readonly dependencies=("${YQ_BIN}" "grep")
 
   for cmd in "${dependencies[@]}"; do
     if ! command -v "${cmd}" &>/dev/null; then
@@ -78,6 +78,7 @@ setup_vars() {
   export CHART_PATH="$ROOT_DIRECTORY/charts/aws-ebs-csi-driver/Chart.yaml"
   export VALUES_PATH="$ROOT_DIRECTORY/charts/aws-ebs-csi-driver/values.yaml"
   export RELEASE_NOTES_BIN="${RELEASE_NOTES_BIN:-$ROOT_DIRECTORY/bin/release-notes}"
+  YQ_BIN="$ROOT_DIRECTORY/bin/yq"
 }
 
 parse_args() {
@@ -117,7 +118,7 @@ generate_driver_changelog() {
 }
 
 generate_chart_changelog() {
-  chart_version=$(yq '.version' "$CHART_PATH")
+  chart_version=$("${YQ_BIN}" '.version' "$CHART_PATH")
   log "Prepending draft chart changelog entry for $chart_version"
 
   title_line=$(grep -n '^# Helm chart' "$CHART_CHANGELOG_PATH" | head -n 1 | cut -d: -f1)
@@ -129,7 +130,7 @@ generate_chart_changelog() {
     echo "## $chart_version"
     echo "### Dependencies"
     echo " - Bumped EBS CSI Driver to \`$NEW_DRIVER_VERSION\`"
-    yq '.sidecars | to_entries[] | select(.value.image != null) | .value.image.repository + " " + .value.image.tag' "$VALUES_PATH" |
+    "${YQ_BIN}" '.sidecars | to_entries[] | select(.value.image != null) | .value.image.repository + " " + .value.image.tag' "$VALUES_PATH" |
       while read -r repository tag; do
         printf ' - Bumped `%s` to `%s`\n' "${repository##*/}" "$tag"
       done | LC_ALL=C sort
