@@ -22,7 +22,8 @@
 #   charts/aws-ebs-csi-driver/CHANGELOG.md
 #
 # The generated entries are drafts: review and edit them (release summary,
-# urgent upgrade notes, chart features) before submitting the release PR.
+# urgent upgrade notes, CVEs addressed, chart features) before submitting the
+# release PR.
 
 # --- Script Tools
 set -euo pipefail
@@ -32,7 +33,7 @@ log() {
 }
 
 check_dependencies() {
-  local readonly dependencies=("${YQ_BIN}" "grep" "git")
+  local readonly dependencies=("${YQ_BIN}" "grep" "git" "docker" "go")
 
   for cmd in "${dependencies[@]}"; do
     if ! command -v "${cmd}" &>/dev/null; then
@@ -51,13 +52,6 @@ check_dependencies() {
     exit 1
   fi
 }
-
-error_handler() {
-  printf "Error occurred in script: %s, at line: %s. Command: %s. Error: %s\n" "$1" "$2" "$BASH_COMMAND" "$3" >&2
-  exit 1
-}
-
-trap 'error_handler ${LINENO} $? "$BASH_COMMAND"' ERR
 
 # --- Script
 usage() {
@@ -80,6 +74,7 @@ setup_vars() {
   export VALUES_PATH="$ROOT_DIRECTORY/$CHART_DIRECTORY/values.yaml"
   export RELEASE_NOTES_BIN="${RELEASE_NOTES_BIN:-$ROOT_DIRECTORY/bin/release-notes}"
   YQ_BIN="$ROOT_DIRECTORY/bin/yq"
+  export DRIVER_IMAGE="${DRIVER_IMAGE:-public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver}"
 }
 
 parse_args() {
@@ -94,6 +89,24 @@ parse_args() {
   setup_vars "$@"
 }
 
+# Builds the linux/amd64 driver image from the working tree into an image tarball,
+# so CVEs can be checked before the release image is published. GOPROXY is passed
+# through for hosts where the default proxy.golang.org is blocked.
+build_driver_image() {
+  local output=$1
+  local tag="aws-ebs-csi-driver:cves-addressed-$$"
+  log "Building linux/amd64 driver image from $ROOT_DIRECTORY"
+  docker buildx build \
+    --platform=linux/amd64 \
+    --target=linux-al2023 \
+    --build-arg="GOPROXY=$(go env GOPROXY)" \
+    --load \
+    --tag="$tag" \
+    "$ROOT_DIRECTORY" >&2
+  docker save --output="$output" "$tag"
+  docker image rm "$tag" >/dev/null
+}
+
 generate_driver_changelog() {
   log "Generating driver release notes for $PREV_DRIVER_VERSION..$NEW_DRIVER_VERSION"
   notes_file=$(mktemp)
@@ -105,8 +118,24 @@ generate_driver_changelog() {
     --markdown-links \
     --output="$notes_file"
 
-  local notes
+  local notes cves driver_image_file
   notes=$(cat "$notes_file")
+  driver_image_file=$(mktemp)
+  trap "rm -f '$driver_image_file'" EXIT
+  build_driver_image "$driver_image_file"
+  cves=$("$SCRIPT_PATH/generate-cves-addressed" "$DRIVER_IMAGE:$PREV_DRIVER_VERSION" "$driver_image_file")
+  if [[ -n "$cves" ]]; then
+    cves=$(printf '## CVEs Addressed\n\n%s' "$cves")
+  fi
+  if [[ -z "$notes" ]]; then
+    notes=$cves
+  elif [[ -n "$cves" ]]; then
+    notes=$(CVES="$cves" awk '
+      !inserted && /^## Dependencies/ { print ENVIRON["CVES"]; print ""; inserted = 1 }
+      { print }
+      END { if (!inserted) { print ""; print ENVIRON["CVES"] } }
+    ' <<<"$notes")
+  fi
 
   log "Prepending draft release notes to CHANGELOG.md"
   new_changelog=$(mktemp)
@@ -121,7 +150,9 @@ generate_driver_changelog() {
   rm -f "$notes_file"
 }
 
-generate_sidecar_notes() {
+# Prints "PREVIOUS_IMAGE NEW_IMAGE" for each sidecar whose image changed since
+# the previous chart release. PREVIOUS_IMAGE is "none" for new sidecars.
+changed_sidecar_images() {
   local previous_chart_version
   # The driver tag still references the previous chart version.
   previous_chart_version=$(git -C "$ROOT_DIRECTORY" show "refs/tags/$NEW_DRIVER_VERSION:$CHART_DIRECTORY/Chart.yaml" | "${YQ_BIN}" '.version' -) || return
@@ -130,16 +161,36 @@ generate_sidecar_notes() {
     "${YQ_BIN}" eval-all '
       (select(fileIndex == 0) | .sidecars) as $previous |
       select(fileIndex == 1) | .sidecars | to_entries[] |
-      select(.value.image.tag != null and .value.image.tag != $previous[.key].image.tag) |
-      .value.image.repository + " " + .value.image.tag
-    ' - "$VALUES_PATH" |
-    while read -r repository tag; do
-      printf ' - Bumped `%s` to `%s`\n' "${repository##*/}" "$tag"
-    done | LC_ALL=C sort
+      select(.value.image.tag != null and (.value.image.repository + ":" + .value.image.tag) != ($previous[.key].image.repository + ":" + $previous[.key].image.tag)) |
+      (($previous[.key].image | select(.tag != null) | .repository + ":" + .tag) // "none")
+        + " " + .value.image.repository + ":" + .value.image.tag
+    ' - "$VALUES_PATH"
+}
+
+generate_sidecar_notes() {
+  local sidecar_images=$1
+  local repository
+
+  [[ -n "$sidecar_images" ]] || return 0
+  while read -r _ image; do
+    repository=${image%:*}
+    printf ' - Bumped `%s` to `%s`\n' "${repository##*/}" "${image##*:}"
+  done <<<"$sidecar_images" | LC_ALL=C sort
+}
+
+generate_sidecar_cves() {
+  local sidecar_images=$1
+  local -a pairs
+
+  read -ra pairs <<<"$(awk '$1 != "none" { printf "%s %s ", $1, $2 }' <<<"$sidecar_images")"
+  if [[ ${#pairs[@]} -gt 0 ]]; then
+    "$SCRIPT_PATH/generate-cves-addressed" --show-images "${pairs[@]}" | sed 's/^/ /'
+  fi
 }
 
 generate_chart_changelog() {
   local sidecar_notes=$1
+  local sidecar_cves=$2
   chart_version=$("${YQ_BIN}" '.version' "$CHART_PATH")
   log "Prepending draft chart changelog entry for $chart_version"
 
@@ -154,6 +205,10 @@ generate_chart_changelog() {
     echo " - Bumped EBS CSI Driver to \`$NEW_DRIVER_VERSION\`"
     if [[ -n "$sidecar_notes" ]]; then
       printf '%s\n' "$sidecar_notes"
+    fi
+    if [[ -n "$sidecar_cves" ]]; then
+      echo "### CVEs Addressed"
+      printf '%s\n' "$sidecar_cves"
     fi
     tail -n "+$((title_line + 1))" "$CHART_CHANGELOG_PATH"
   } >"$new_changelog"
@@ -170,10 +225,12 @@ main() {
   parse_args "$@"
   check_dependencies
 
-  local sidecar_notes
-  sidecar_notes=$(generate_sidecar_notes)
+  local sidecar_images sidecar_notes sidecar_cves
+  sidecar_images=$(changed_sidecar_images)
+  sidecar_notes=$(generate_sidecar_notes "$sidecar_images")
+  sidecar_cves=$(generate_sidecar_cves "$sidecar_images")
   generate_driver_changelog
-  generate_chart_changelog "$sidecar_notes"
+  generate_chart_changelog "$sidecar_notes" "$sidecar_cves"
   print_next_steps
 }
 

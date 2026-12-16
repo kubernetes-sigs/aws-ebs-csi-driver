@@ -247,7 +247,7 @@ pre-release: bin/crane bin/yq
 # entries for the driver and the helm chart.
 # Usage: make post-release NEW_VERSION=v1.64.0
 .PHONY: post-release
-post-release: bin/jq bin/release-notes bin/yq hack/release-scripts/generate-release-pr hack/release-scripts/generate-changelog
+post-release: bin/jq bin/release-notes bin/yq bin/trivy hack/release-scripts/generate-release-pr hack/release-scripts/generate-changelog hack/release-scripts/generate-cves-addressed
 ifndef NEW_VERSION
 	$(error NEW_VERSION is required, e.g. make post-release NEW_VERSION=v1.64.0)
 endif

@@ -1,0 +1,150 @@
+#!/bin/bash
+# Copyright 2026 The Kubernetes Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ---
+
+# This script prints draft "CVEs Addressed" changelog entries for pairs of
+# previous and new images: the vulnerabilities trivy reports in a previous image
+# that it no longer reports in the corresponding new image.
+# It prints nothing if no vulnerabilities were addressed.
+
+# --- Script Tools
+set -euo pipefail
+
+log() {
+  printf "%s [INFO] - %s\n" "$(date +"%Y-%m-%d %H:%M:%S")" "${*}" >&2
+}
+
+check_dependencies() {
+  if [[ ! -x "$JQ_BIN" ]]; then
+    log "jq could not be found at $JQ_BIN, run 'make bin/jq' to install it."
+    exit 1
+  fi
+
+  if [[ ! -x "$TRIVY_BIN" ]]; then
+    log "trivy could not be found at $TRIVY_BIN, run 'make bin/trivy' to install it."
+    exit 1
+  fi
+}
+
+# --- Script
+usage() {
+  echo "Usage: $0 [--show-images] PREV_IMAGE NEW_IMAGE [PREV_IMAGE NEW_IMAGE ...]"
+  echo "example: $0 public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.68.0 public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.68.1"
+  exit 1
+}
+
+setup_vars() {
+  export SCRIPT_PATH
+  SCRIPT_PATH=$(dirname "$(realpath $0)")
+  export ROOT_DIRECTORY="$SCRIPT_PATH/../.."
+  export TRIVY_BIN="${TRIVY_BIN:-$ROOT_DIRECTORY/bin/trivy}"
+  JQ_BIN="$ROOT_DIRECTORY/bin/jq"
+}
+
+parse_args() {
+  SHOW_IMAGES=false
+  if [[ "${1:-}" == "--show-images" ]]; then
+    SHOW_IMAGES=true
+    shift
+  fi
+  [[ $# -eq 0 || $(($# % 2)) -ne 0 ]] && usage
+
+  IMAGES=("$@")
+  setup_vars
+}
+
+# Prints the vulnerabilities found in the linux/amd64 variant of an image as a JSON array.
+# The arm64 variants have the same packages.
+scan_image() {
+  local image=$1
+  local source=(--image-src remote --platform linux/amd64 "$image")
+  [[ -f "$image" ]] && source=(--input "$image")
+
+  log "Scanning $image"
+  "$TRIVY_BIN" image \
+    --quiet \
+    --skip-db-update \
+    --scanners vuln \
+    --format json \
+    "${source[@]}" |
+    "$JQ_BIN" '[
+      .Results[]?.Vulnerabilities[]? | {
+        id: .VulnerabilityID,
+        pkg: .PkgName,
+        url: (.PrimaryURL // "https://pkg.go.dev/vuln/\(.VulnerabilityID)")
+      }
+    ] | unique_by([.id, .pkg])'
+}
+
+# Prints the vulnerabilities in the previous image that are not in the new image
+# as a JSON array, labeled with the new image's repository name.
+addressed_vulnerabilities() {
+  local previous_image=$1
+  local new_image=$2
+  local repository=${new_image%:*}
+
+  scan_image "$previous_image" >"$WORK_DIRECTORY/previous.json"
+  scan_image "$new_image" >"$WORK_DIRECTORY/new.json"
+  "$JQ_BIN" -n --arg image "${repository##*/}" --slurpfile previous "$WORK_DIRECTORY/previous.json" --slurpfile new "$WORK_DIRECTORY/new.json" '
+    ($new[0] | map({key: "\(.id) \(.pkg)", value: true}) | from_entries) as $remaining
+    | $previous[0] | map(select($remaining["\(.id) \(.pkg)"] | not) | .image = $image)
+  '
+}
+
+render_entries() {
+  local addressed=$1
+
+  "$JQ_BIN" -r --argjson show_images "$SHOW_IMAGES" '
+    def oxford_join:
+      if length == 1 then .[0]
+      elif length == 2 then "\(.[0]) and \(.[1])"
+      else (.[:-1] | join(", ")) + ", and " + .[-1]
+      end;
+
+    group_by(.id)
+    | map({
+        id: .[0].id,
+        url: .[0].url,
+        packages: (map(.pkg) | unique | map("`\(.)`") | oxford_join),
+        images: (map(.image) | unique | map("`\(.)`") | join(", "))
+      })
+    | sort_by(.id | split("-") | map(tonumber? // .))
+    | .[]
+    | "- [\(.id)](\(.url)) in \(.packages)" + (if $show_images then " (\(.images))" else "" end)
+  ' "$addressed"
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+
+  WORK_DIRECTORY=$(mktemp -d)
+  trap 'rm -rf "$WORK_DIRECTORY"' EXIT
+
+  log "Updating trivy vulnerability database"
+  "$TRIVY_BIN" image --quiet --download-db-only
+
+  # All scans skip DB updates so they use the same vulnerability data.
+  local i
+  for ((i = 0; i < ${#IMAGES[@]}; i += 2)); do
+    addressed_vulnerabilities "${IMAGES[i]}" "${IMAGES[i + 1]}" >>"$WORK_DIRECTORY/addressed.jsonl"
+  done
+  "$JQ_BIN" -s 'add' "$WORK_DIRECTORY/addressed.jsonl" >"$WORK_DIRECTORY/addressed.json"
+
+  log "Found $("$JQ_BIN" length "$WORK_DIRECTORY/addressed.json") addressed vulnerable packages across $((${#IMAGES[@]} / 2)) image pairs"
+  render_entries "$WORK_DIRECTORY/addressed.json"
+}
+
+main "$@"
