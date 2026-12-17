@@ -231,7 +231,9 @@ Prepares the repository for a driver release. Upgrades Go and the dependencies i
 
 Generates the post-release PR file changes after a release tag has been pushed: version references and draft changelog entries for both `CHANGELOG.md` (via the [Kubernetes `release-notes` tool](https://github.com/kubernetes/release/tree/master/cmd/release-notes)) and `charts/aws-ebs-csi-driver/CHANGELOG.md` (driver and sidecar versions). Requires `GITHUB_TOKEN` set to a GitHub token with repo read access.
 
-The changelog entries are drafts: review and edit them (release summary, urgent upgrade notes, chart features) before submitting the PR.
+Both changelog entries include a `CVEs Addressed` section listing the vulnerabilities [`trivy`](https://github.com/aquasecurity/trivy) reports in the previous release's `linux/amd64` images. `CHANGELOG.md` for the driver image, and `charts/aws-ebs-csi-driver/CHANGELOG.md` for the sidecar images that changed. CVEs in the Windows base images are not detected and must be added by hand.
+
+The changelog entries are drafts: review and edit them (release summary, urgent upgrade notes, CVEs addressed, chart features) before submitting the PR.
 
 #### Example: Generate the post-release PR changes for `v1.64.0`
 
