@@ -89,7 +89,7 @@ test/coverage:
 	rm cover.out filtered_cover.out
 
 .PHONY: tools
-tools: bin/aws bin/crane bin/ct bin/eksctl bin/ginkgo bin/golangci-lint bin/gomplate bin/helm bin/kops bin/kubetest2 bin/kustomize bin/mockgen bin/shfmt
+tools: bin/aws bin/crane bin/ct bin/eksctl bin/ginkgo bin/golangci-lint bin/gomplate bin/helm bin/jq bin/kops bin/kubetest2 bin/kustomize bin/mockgen bin/shfmt bin/yq
 
 .PHONY: update
 update: update/gofix update/gofmt update/golangci-fix update/kustomize update/mockgen update/gomod update/shfmt update/generate-license-header
@@ -100,7 +100,7 @@ verify: verify/govet verify/golangci-lint verify/kustomize verify/update verify/
 	@echo "All verifications passed!"
 
 .PHONY: cluster/create
-cluster/create: bin/kops bin/eksctl bin/aws bin/gomplate
+cluster/create: bin/kops bin/eksctl bin/aws bin/gomplate bin/jq bin/yq
 	./hack/e2e/create-cluster.sh
 
 .PHONY: cluster/kubeconfig
@@ -108,24 +108,24 @@ cluster/kubeconfig:
 	@./hack/e2e/kubeconfig.sh
 
 .PHONY: cluster/image
-cluster/image: bin/aws
+cluster/image: bin/aws bin/jq
 	./hack/e2e/build-image.sh
 
 .PHONY: cluster/delete
-cluster/delete: bin/kops bin/eksctl
+cluster/delete: bin/kops bin/eksctl bin/aws bin/jq
 	./hack/e2e/delete-cluster.sh
 
 .PHONY: cluster/install
-cluster/install: bin/helm bin/aws
+cluster/install: bin/helm bin/aws bin/jq
 	./hack/e2e/install.sh
 
 .PHONY: cluster/helm
-cluster/helm: bin/helm bin/aws
+cluster/helm: bin/helm bin/aws bin/jq
 	HELM_USE_DEFAULT_IMAGE="true" \
 	./hack/e2e/install.sh
 
 .PHONY: cluster/uninstall
-cluster/uninstall: bin/helm bin/aws
+cluster/uninstall: bin/helm bin/aws bin/jq
 	./hack/e2e/uninstall.sh
 
 ## E2E targets
@@ -140,15 +140,15 @@ test/helm-template: bin/helm
 # See hack/e2e/param-sets.sh for available sets and their definitions.
  
 .PHONY: e2e/parameters
-e2e/parameters: bin/helm bin/ginkgo
+e2e/parameters: bin/helm bin/ginkgo bin/jq
 	./hack/e2e/param-sets.sh run $(PARAM_SET)
 
 .PHONY: e2e/parameters-all
-e2e/parameters-all: bin/helm bin/ginkgo test/helm-template
+e2e/parameters-all: bin/helm bin/ginkgo bin/jq test/helm-template
 	./hack/e2e/param-sets.sh run-all
 
 .PHONY: e2e/functional
-e2e/functional: bin/helm bin/ginkgo
+e2e/functional: bin/helm bin/ginkgo bin/jq
 	TEST_PATH=./tests/e2e/... \
 	GINKGO_FOCUS="\[ebs-csi-e2e\] \[functional\]" \
 	GINKGO_PARALLEL=30 \
@@ -156,7 +156,7 @@ e2e/functional: bin/helm bin/ginkgo
 	./hack/e2e/run.sh
 
 .PHONY: e2e/disruptive
-e2e/disruptive: bin/helm bin/ginkgo
+e2e/disruptive: bin/helm bin/ginkgo bin/jq
 	TEST_PATH=./tests/e2e/... \
 	GINKGO_FOCUS="\[ebs-csi-e2e\] \[Disruptive\]" \
 	GINKGO_SKIP="\[Flaky\]" \
@@ -167,23 +167,23 @@ e2e/disruptive: bin/helm bin/ginkgo
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external
-e2e/external: bin/helm bin/kubetest2
+e2e/external: bin/helm bin/kubetest2 bin/jq
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-eks-bottlerocket
-e2e/external-eks-bottlerocket: bin/helm bin/kubetest2
+e2e/external-eks-bottlerocket: bin/helm bin/kubetest2 bin/jq
 	GINKGO_SKIP=$(GINKGO_BOTTLEROCKET_SKIP) \
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-fips
-e2e/external-fips: bin/helm bin/kubetest2
+e2e/external-fips: bin/helm bin/kubetest2 bin/jq
 	GINKGO_FOCUS="$(GINKGO_FIPS_VOLUME_FOCUS)|$(GINKGO_FIPS_EXPAND_FOCUS)" \
 	EBS_INSTALL_SNAPSHOT=false \
 	HELM_EXTRA_FLAGS="--set=fips=true,sidecars.metadataLabeler.enabled=true" \
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-windows
-e2e/external-windows: bin/helm bin/kubetest2
+e2e/external-windows: bin/helm bin/kubetest2 bin/jq
 	WINDOWS=true \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
 	GINKGO_PARALLEL=30 \
@@ -191,7 +191,7 @@ e2e/external-windows: bin/helm bin/kubetest2
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-windows-fips
-e2e/external-windows-fips: bin/helm bin/kubetest2
+e2e/external-windows-fips: bin/helm bin/kubetest2 bin/jq
 	WINDOWS=true \
 	GINKGO_FOCUS="$(GINKGO_FIPS_VOLUME_FOCUS)|$(GINKGO_FIPS_EXPAND_FOCUS)" \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
@@ -200,7 +200,7 @@ e2e/external-windows-fips: bin/helm bin/kubetest2
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-windows-hostprocess
-e2e/external-windows-hostprocess: bin/helm bin/kubetest2
+e2e/external-windows-hostprocess: bin/helm bin/kubetest2 bin/jq
 	WINDOWS_HOSTPROCESS=true \
 	WINDOWS=true \
 	GINKGO_SKIP=$(GINKGO_WINDOWS_SKIP) \
@@ -209,12 +209,12 @@ e2e/external-windows-hostprocess: bin/helm bin/kubetest2
 	./hack/e2e/run.sh
 
 .PHONY: e2e/external-kustomize
-e2e/external-kustomize: bin/kubetest2
+e2e/external-kustomize: bin/kubetest2 bin/jq
 	DEPLOY_METHOD="kustomize" \
 	./hack/e2e/run.sh
 
 .PHONY: e2e/helm-ct
-e2e/helm-ct: bin/helm bin/ct
+e2e/helm-ct: bin/helm bin/ct bin/jq
 	HELM_CT_TEST="true" \
 	./hack/e2e/run.sh
 
@@ -222,7 +222,7 @@ e2e/helm-ct: bin/helm bin/ct
 # Targets run as part of performing a release
 
 .PHONY: update-images
-update-images: bin/crane
+update-images: bin/crane bin/yq
 	./hack/release-scripts/update-images.sh
 	$(MAKE) update/kustomize
 
@@ -233,7 +233,7 @@ update-ci-dependencies:
 # Prepare a release: upgrade Go and Go dependencies, update images, regenerate
 # files, and run unit tests, verification, and the vulnerability scan.
 .PHONY: pre-release
-pre-release: bin/crane
+pre-release: bin/crane bin/yq
 	go get -u ./... go@latest
 	go -C ./tests/e2e get -u ./... go@latest
 	./hack/release-scripts/update-images.sh
@@ -247,7 +247,7 @@ pre-release: bin/crane
 # entries for the driver and the helm chart.
 # Usage: make post-release NEW_VERSION=v1.64.0
 .PHONY: post-release
-post-release: bin/release-notes hack/release-scripts/generate-release-pr hack/release-scripts/generate-changelog
+post-release: bin/jq bin/release-notes bin/yq hack/release-scripts/generate-release-pr hack/release-scripts/generate-changelog
 ifndef NEW_VERSION
 	$(error NEW_VERSION is required, e.g. make post-release NEW_VERSION=v1.64.0)
 endif

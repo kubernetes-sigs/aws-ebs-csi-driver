@@ -75,6 +75,7 @@ function eksctl_create_cluster() {
       K8S_VERSION="${K8S_VERSION}" \
       ZONES="${ZONES}" \
       INSTANCE_TYPE="${INSTANCE_TYPE}" \
+      AMI_FAMILY="${AMI_FAMILY}" \
       WINDOWS="${WINDOWS}" \
       OUTPOST_ARN="${OUTPOST_ARN}" \
       OUTPOST_INSTANCE_TYPE="${OUTPOST_INSTANCE_TYPE}" \
