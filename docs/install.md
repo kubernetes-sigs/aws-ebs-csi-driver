@@ -75,42 +75,6 @@ Both policies scope permissions by tag to the volumes and snapshots the EBS CSI 
 The following features and use cases require additional permissions:
 
 <details>
-<summary>Multi-AZ volumes</summary>
-<br>
-Creating and failing over EBS Multi-AZ volumes requires additional permissions. The AWS managed policies will be updated to add these permiossions in the future, temporarily attach this additional policy to your role to use MAZ volumes.
-
-This example uses the same volume tag condition as <code>AmazonEBSCSIDriverPolicyV2</code>:
-<pre>
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": "ec2:GetAwsNetworkPerformanceData",
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": "ec2:FailoverVolumes",
-      "Resource": "arn:aws:ec2:*:*:volume/*",
-      "Condition": {
-        "StringEquals": {
-          "ec2:ResourceTag/ebs.csi.aws.com/cluster": "true"
-        }
-      }
-    }
-  ]
-}
-</pre>
-With <code>AmazonEBSCSIDriverEKSClusterScopedPolicy</code>, replace the <code>StringEquals</code> entry with the following to limit failover to the cluster's volumes:
-<pre>
-"StringEquals": {
-  "ec2:ResourceTag/ebs.csi.aws.com/cluster-name": "${aws:PrincipalTag/eks-cluster-name}"
-}
-</pre>
-</details>
-
-<details>
 <summary>Encrypted EBS Volumes via KMS</summary>
 <br>
 To create and manage encrypted EBS volumes, the EBS CSI Driver requires access to the KMS key(s) used for encryption/decryption of the volume(s). The below example grants the EBS CSI Driver access to all KMS keys in the account, but it is best practice to restrict the resource to only the keys the EBS CSI Driver needs access to.
