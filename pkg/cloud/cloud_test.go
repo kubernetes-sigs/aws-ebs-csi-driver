@@ -5748,6 +5748,103 @@ func TestIsVolumeInitialized(t *testing.T) {
 	}
 }
 
+// heldVolumeStatusBatcher keeps each result channel and never sends, like a slow batch that has not run yet.
+type heldVolumeStatusBatcher struct {
+	resultChans []chan batcher.BatchResult[*types.VolumeStatusItem]
+}
+
+func (b *heldVolumeStatusBatcher) AddTask(_ string, resultChan chan batcher.BatchResult[*types.VolumeStatusItem]) {
+	b.resultChans = append(b.resultChans, resultChan)
+}
+
+func TestIsVolumeInitializedStopsAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		volID := "vol-test"
+		// The volume is initializing with no estimate, so IsVolumeInitialized waits for the slow batcher.
+		volInitCache := expiringcache.New[string, volumeInitialization](cacheForgetDelay)
+		volInitCache.Set(volID, &volumeInitialization{initialized: false})
+		slowBatcher := &heldVolumeStatusBatcher{}
+		mockEC2 := NewMockEC2API(gomock.NewController(t))
+		c := &cloud{
+			volumeInitializations: volInitCache,
+			bm: &batcherManager{
+				volumeStatusIDBatcherFast: newTestVolumeStatusBatcher(0, mockEC2),
+				volumeStatusIDBatcherSlow: slowBatcher,
+			},
+		}
+
+		timeout := 15 * time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+
+		start := time.Now()
+		initialized, err := c.IsVolumeInitialized(ctx, volID)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.False(t, initialized)
+		assert.Equal(t, timeout, time.Since(start))
+
+		// The real batcher sends with a blocking send, so this late send must not block.
+		require.Len(t, slowBatcher.resultChans, 1)
+		select {
+		case slowBatcher.resultChans[0] <- batcher.BatchResult[*types.VolumeStatusItem]{}:
+		default:
+			t.Fatal("sending the late result would block the batcher")
+		}
+
+		// The timed-out call set the estimate to now, so the next call checks DescribeVolumeStatus right away.
+		mockEC2.EXPECT().DescribeVolumeStatus(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumeStatusInput{})).Return(&ec2.DescribeVolumeStatusOutput{
+			VolumeStatuses: []types.VolumeStatusItem{{
+				VolumeId: aws.String(volID),
+				VolumeStatus: &types.VolumeStatusInfo{
+					Details: []types.VolumeStatusDetails{{Name: types.VolumeStatusNameInitializationState, Status: aws.String(VolumeStatusInitializedState)}},
+				},
+			}},
+		}, nil)
+		nextCtx, nextCancel := context.WithTimeout(t.Context(), timeout)
+		defer nextCancel()
+		start = time.Now()
+		initialized, err = c.IsVolumeInitialized(nextCtx, volID)
+		require.NoError(t, err)
+		assert.True(t, initialized)
+		assert.Zero(t, time.Since(start))
+	})
+}
+
+func TestIsVolumeInitializedWaitsForFastBatchAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		volID := "vol-test"
+		mockEC2 := NewMockEC2API(gomock.NewController(t))
+		// The fast batch takes longer than the ctx timeout, so ctx is done before its result arrives.
+		fastBatchDelay := 20 * time.Second
+		c := &cloud{
+			volumeInitializations: expiringcache.New[string, volumeInitialization](cacheForgetDelay),
+			bm: &batcherManager{
+				volumeStatusIDBatcherFast: newTestVolumeStatusBatcher(fastBatchDelay, mockEC2),
+			},
+		}
+		mockEC2.EXPECT().DescribeVolumeStatus(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumeStatusInput{})).Return(&ec2.DescribeVolumeStatusOutput{
+			VolumeStatuses: []types.VolumeStatusItem{{
+				VolumeId: aws.String(volID),
+				VolumeStatus: &types.VolumeStatusInfo{
+					Details: []types.VolumeStatusDetails{{Name: types.VolumeStatusNameInitializationState, Status: aws.String(VolumeStatusInitializedState)}},
+				},
+			}},
+		}, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+
+		start := time.Now()
+		initialized, err := c.IsVolumeInitialized(ctx, volID)
+		require.NoError(t, err)
+		assert.True(t, initialized)
+		assert.Equal(t, fastBatchDelay, time.Since(start))
+		// The result is cached, so the next retry returns true without calling DescribeVolumeStatus.
+		volInit, ok := c.volumeInitializations.Get(volID)
+		require.True(t, ok)
+		assert.True(t, volInit.initialized)
+	})
+}
+
 func TestGetVolumeStatus(t *testing.T) {
 	volumeStatus := types.VolumeStatusItem{
 		VolumeId: aws.String(defaultVolumeID),
