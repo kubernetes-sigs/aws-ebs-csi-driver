@@ -34,7 +34,7 @@ function kops_create_cluster() {
   KOPS_STATE_FILE=${12}
   GOMPLATE_BIN=${13}
   YQ_BIN=${14}
-  declare -x KOPS_TOO_NEW_VERSION=true
+  declare -x KOPS_RUN_TOO_NEW_VERSION=1
 
   if kops_cluster_exists "${CLUSTER_NAME}" "${KOPS_BIN}" "${KOPS_STATE_FILE}"; then
     loudecho "Replacing cluster $CLUSTER_NAME with $CLUSTER_FILE"
