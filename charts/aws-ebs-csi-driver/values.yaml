@@ -605,4 +605,4 @@ debugLogs: false
 helmTester:
   enabled: true
   # Supply a custom image to the ebs-csi-driver-test pod in helm-tester.yaml
-  image: "us-central1-docker.pkg.dev/k8s-staging-test-infra/images/kubekins-e2e:v20261214-ab36433174-master@sha256:116f15b3ce3583513040459daf5f6fec6500482242f9eaf4e55924016a5eec90"
+  image: "us-central1-docker.pkg.dev/k8s-staging-test-infra/images/kubekins-e2e:v20261221-366fefde5b-master@sha256:38cc3479b600e76c410b6dbabda975f8f461c3dd361da6980318f8371b318463"
