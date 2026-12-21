@@ -35,7 +35,7 @@ function kops_create_cluster() {
   GOMPLATE_BIN=${13}
   AWS_BIN=${14}
   REGION=${15}
-  declare -x KOPS_TOO_NEW_VERSION=true
+  declare -x KOPS_RUN_TOO_NEW_VERSION=1
 
   if kops_cluster_exists "${CLUSTER_NAME}" "${KOPS_BIN}" "${KOPS_STATE_FILE}"; then
     loudecho "Replacing cluster $CLUSTER_NAME with $CLUSTER_FILE"
