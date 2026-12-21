@@ -53,6 +53,8 @@ MOCKGEN_VERSION="v1.6.0"
 RELEASE_NOTES_VERSION="v0.24.1"
 # https://github.com/mvdan/sh
 SHFMT_VERSION="v3.15.0"
+# https://github.com/aquasecurity/trivy
+TRIVY_VERSION="v0.77.0"
 # https://pypi.org/project/yamale/
 YAMALE_VERSION="6.1.0"
 # https://pypi.org/project/yamllint/
@@ -238,6 +240,21 @@ function install_yq() {
   INSTALL_PATH="${1}"
 
   install_binary "${INSTALL_PATH}" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_${OS}_${ARCH}" "yq"
+}
+
+function install_trivy() {
+  INSTALL_PATH="${1}"
+
+  case "${OS}" in
+  linux) TRIVY_OS="Linux" ;;
+  darwin) TRIVY_OS="macOS" ;;
+  esac
+  case "${ARCH}" in
+  amd64) TRIVY_ARCH="64bit" ;;
+  arm64) TRIVY_ARCH="ARM64" ;;
+  esac
+
+  install_tar_binary "${INSTALL_PATH}" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION:1}_${TRIVY_OS}-${TRIVY_ARCH}.tar.gz" "trivy"
 }
 
 # Utility functions
