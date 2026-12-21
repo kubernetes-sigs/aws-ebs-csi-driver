@@ -34,6 +34,14 @@ func TestStandard(t *testing.T) {
 	nPS := podSpec(t, nodeDSObj)
 	nodePlugin := findContainer(t, nPS, "ebs-plugin")
 
+	t.Run("nativeNodeDriverRegistrar", func(t *testing.T) {
+		const name = "node-driver-registrar"
+		registrar := findContainer(t, nPS, name)
+		if hasContainer(nPS, name) || registrar["restartPolicy"] != "Always" {
+			t.Fatal("node-driver-registrar must be a restartable init container")
+		}
+	})
+
 	t.Run("controllerMetrics", func(t *testing.T) {
 		svc := mustFind(t, resources, "Service", "ebs-csi-controller")
 		assertServiceHasPort(t, svc, "metrics", 3301)

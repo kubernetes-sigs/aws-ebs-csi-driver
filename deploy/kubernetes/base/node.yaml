@@ -48,6 +48,52 @@ spec:
         runAsGroup: 0
         runAsNonRoot: false
         runAsUser: 0
+      initContainers:
+        - name: node-driver-registrar
+          restartPolicy: Always
+          image: "public.ecr.aws/csi-components/csi-node-driver-registrar:v2.18.1-eksbuild.1"
+          imagePullPolicy: "IfNotPresent"
+          args:
+            - --csi-address=$(ADDRESS)
+            - --kubelet-registration-path=$(DRIVER_REG_SOCK_PATH)
+            - --http-endpoint=0.0.0.0:9809
+            - "--v=2"
+          env:
+            - name: ADDRESS
+              value: /csi/csi.sock
+            - name: DRIVER_REG_SOCK_PATH
+              value: "/var/lib/kubelet/plugins/ebs.csi.aws.com/csi.sock"
+          ports:
+            - name: healthz-ndr
+              containerPort: 9809
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz-ndr
+            initialDelaySeconds: 30
+            periodSeconds: 90
+            timeoutSeconds: 15
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+              readOnly: true
+            - name: registration-dir
+              mountPath: /registration
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+          terminationMessagePolicy: FallbackToLogsOnError
       containers:
         - name: ebs-plugin
           image: "public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.70.0"
@@ -105,50 +151,6 @@ spec:
             preStop:
               exec:
                 command: ["/bin/aws-ebs-csi-driver", "pre-stop-hook"]
-          terminationMessagePolicy: FallbackToLogsOnError
-        - name: node-driver-registrar
-          image: "public.ecr.aws/csi-components/csi-node-driver-registrar:v2.18.1-eksbuild.1"
-          imagePullPolicy: "IfNotPresent"
-          args:
-            - --csi-address=$(ADDRESS)
-            - --kubelet-registration-path=$(DRIVER_REG_SOCK_PATH)
-            - --http-endpoint=0.0.0.0:9809
-            - "--v=2"
-          env:
-            - name: ADDRESS
-              value: /csi/csi.sock
-            - name: DRIVER_REG_SOCK_PATH
-              value: "/var/lib/kubelet/plugins/ebs.csi.aws.com/csi.sock"
-          ports:
-            - name: healthz-ndr
-              containerPort: 9809
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: healthz-ndr
-            initialDelaySeconds: 30
-            periodSeconds: 90
-            timeoutSeconds: 15
-          volumeMounts:
-            - name: plugin-dir
-              mountPath: /csi
-              readOnly: true
-            - name: registration-dir
-              mountPath: /registration
-          resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              memory: 32Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-              - ALL
-            readOnlyRootFilesystem: true
-            seccompProfile:
-              type: RuntimeDefault
           terminationMessagePolicy: FallbackToLogsOnError
         - name: liveness-probe
           image: "public.ecr.aws/csi-components/livenessprobe:v2.20.1-eksbuild.1"
