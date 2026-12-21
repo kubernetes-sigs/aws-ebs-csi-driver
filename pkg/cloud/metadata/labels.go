@@ -144,8 +144,8 @@ func volumeIDIndexFunc(obj any) ([]string, error) {
 
 	if pv.Spec.CSI != nil && pv.Spec.CSI.Driver == util.GetDriverName() {
 		volumeID = pv.Spec.CSI.VolumeHandle
-	} else if pv.Spec.AWSElasticBlockStore != nil {
-		volumeID = pv.Spec.AWSElasticBlockStore.VolumeID
+	} else if inTree := pv.Spec.AWSElasticBlockStore; inTree != nil { //nolint:staticcheck // Count migrated in-tree EBS volumes.
+		volumeID = inTree.VolumeID
 	}
 
 	if volumeID != "" {
