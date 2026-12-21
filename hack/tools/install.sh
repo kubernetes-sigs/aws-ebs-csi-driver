@@ -19,21 +19,21 @@ set -euo pipefail
 readonly PKG_ROOT="$(git rev-parse --show-toplevel)"
 
 # https://github.com/aws/aws-cli/tags
-AWSCLI_VERSION="2.43.0"
+AWSCLI_VERSION="2.44.6"
 # https://github.com/helm/chart-testing
 CT_VERSION="v3.15.0"
 # https://github.com/eksctl-io/eksctl
-EKSCTL_VERSION="v0.232.0"
+EKSCTL_VERSION="v0.234.0"
 # https://github.com/onsi/ginkgo
-GINKGO_VERSION="v2.34.0"
+GINKGO_VERSION="v2.40.0"
 # https://github.com/golangci/golangci-lint
-GOLANGCI_LINT_VERSION="v2.15.0"
+GOLANGCI_LINT_VERSION="v2.16.0"
 # https://github.com/hairyhenderson/gomplate
-GOMPLATE_VERSION="v5.3.1"
+GOMPLATE_VERSION="v5.3.2"
 # https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck
-GOVULNCHECK_VERSION="v1.10.0"
+GOVULNCHECK_VERSION="v1.11.0"
 # https://github.com/helm/helm
-HELM_VERSION="v4.3.2"
+HELM_VERSION="v4.3.3"
 # https://github.com/kubernetes/kops
 # Commit is preferred over version if non-empty, and can
 # be used to test new Kubernetes releases earlier
@@ -46,9 +46,9 @@ KUSTOMIZE_VERSION="v5.8.3"
 # https://github.com/golang/mock
 MOCKGEN_VERSION="v1.6.0"
 # https://github.com/kubernetes/release
-RELEASE_NOTES_VERSION="v0.23.1"
+RELEASE_NOTES_VERSION="v0.24.1"
 # https://github.com/mvdan/sh
-SHFMT_VERSION="v3.14.1"
+SHFMT_VERSION="v3.15.0"
 # https://pypi.org/project/yamale/
 YAMALE_VERSION="6.1.0"
 # https://pypi.org/project/yamllint/
