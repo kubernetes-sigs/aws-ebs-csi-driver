@@ -23,6 +23,8 @@ make bin/aws bin/jq bin/yq || exit 1
 
 case ${1} in
 test-e2e-functional)
+  aws service-quotas get-requested-service-quota-change --request-id fb21a6d941d240e4aa1d12222d89ad5aGjytNEqn --region us-west-2
+  aws service-quotas get-service-quota --service-code ec2 --quota-code L-0263D0A3 --region us-west-2
   TEST="functional"
   ;;
 test-e2e-disruptive)
@@ -98,6 +100,7 @@ test-e2e-parameters)
   exit 1
   ;;
 esac
+exit 2
 
 export CLUSTER_NAME="e2e-${BUILD_ID:-${RANDOM}}.k8s.local"
 # Use S3 bucket created for CI
