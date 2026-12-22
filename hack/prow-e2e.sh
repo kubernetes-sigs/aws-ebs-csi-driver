@@ -19,7 +19,7 @@
 
 # Prevent race conditions by frontloading tool download
 # TODO: Find a way to lock pip installs to prevent pip concurrency bugs from hurting us
-make bin/aws
+make bin/aws bin/jq bin/yq || exit 1
 
 case ${1} in
 test-e2e-functional)
@@ -51,7 +51,7 @@ test-e2e-external-eks-oldest)
     --region "${AWS_REGION:-us-west-2}" \
     --cluster-type eks \
     --output json |
-    jq -r '[.clusterVersions[]
+    bin/jq -r '[.clusterVersions[]
             | select(.versionStatus == "STANDARD_SUPPORT" or .versionStatus == "EXTENDED_SUPPORT")
             | .clusterVersion]
            | sort_by(split(".") | map(tonumber))

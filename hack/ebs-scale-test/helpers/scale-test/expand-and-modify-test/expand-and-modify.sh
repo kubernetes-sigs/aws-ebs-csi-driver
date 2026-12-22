@@ -60,7 +60,7 @@ expand_and_modify_test() {
 ensure_volumes_modified() {
   if [[ "$EXPAND_ONLY" == "false" ]]; then
     while true; do
-      modified_volumes_count=$(kubectl get pvc -o json | jq '.items | map(select(.status.currentVolumeAttributesClassName == "ebs-scale-test-expand-and-modify")) | length')
+      modified_volumes_count=$(kubectl get pvc -o json | "${JQ_BIN}" '.items | map(select(.status.currentVolumeAttributesClassName == "ebs-scale-test-expand-and-modify")) | length')
       echo "$modified_volumes_count/$REPLICAS volumes modified"
       if [[ "$modified_volumes_count" == "$REPLICAS" ]]; then
         echo "All volumes modified"
@@ -72,7 +72,7 @@ ensure_volumes_modified() {
 
   if [[ "$MODIFY_ONLY" == "false" ]]; then
     while true; do
-      expanded_volumes_count=$(kubectl get pvc -o json | jq '.items | map(select(.status.capacity.storage == "2Gi")) | length')
+      expanded_volumes_count=$(kubectl get pvc -o json | "${JQ_BIN}" '.items | map(select(.status.capacity.storage == "2Gi")) | length')
       echo "$expanded_volumes_count/$REPLICAS volumes expanded"
       if [[ "$expanded_volumes_count" == "$REPLICAS" ]]; then
         echo "All volumes expanded"
@@ -85,7 +85,7 @@ ensure_volumes_modified() {
 
 wait_for_pvcs_to_bind() {
   while true; do
-    bound_pvc_count=$(kubectl get pvc -o json | jq '.items | map(select(.status.phase == "Bound")) | length')
+    bound_pvc_count=$(kubectl get pvc -o json | "${JQ_BIN}" '.items | map(select(.status.phase == "Bound")) | length')
     if [[ "$bound_pvc_count" -ge "$REPLICAS" ]]; then
       echo "All PVCs bound, proceeding..."
       break

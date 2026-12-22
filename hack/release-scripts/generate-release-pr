@@ -24,7 +24,7 @@ log() {
 }
 
 check_dependencies() {
-  local readonly dependencies=("yq" "git" "sed")
+  local readonly dependencies=("${YQ_BIN}" "git" "sed")
 
   for cmd in "${dependencies[@]}"; do
     if ! command -v "${cmd}" &>/dev/null; then
@@ -70,6 +70,7 @@ setup_vars() {
   export MAKEFILE_PATH="$ROOT_DIRECTORY/Makefile"
   export INSTALL_MD_PATH="$ROOT_DIRECTORY/docs/install.md"
   export CHART_PATH="$ROOT_DIRECTORY/charts/aws-ebs-csi-driver/Chart.yaml"
+  YQ_BIN="$ROOT_DIRECTORY/bin/yq"
 }
 
 parse_args() {
@@ -88,7 +89,7 @@ parse_args() {
 
 update_readme() {
   log "Updating README.md"
-  chart_version=$(yq '.version' "$CHART_PATH")
+  chart_version=$("${YQ_BIN}" '.version' "$CHART_PATH")
   $SED "/^## Container Images$/,/^## Helm Charts$/ s/$PREV_DRIVER_VERSION/$NEW_DRIVER_VERSION/g" -i "$README_PATH"
   $SED "/^## Helm Charts$/,/^## Releases$/ s#aws-ebs-csi-driver:[0-9][0-9.]*#aws-ebs-csi-driver:$chart_version#g" -i "$README_PATH"
   $SED "/^## Helm Charts$/,/^## Releases$/ s/^| [0-9][0-9.]*[[:space:]]*|/| $chart_version        |/" -i "$README_PATH"
@@ -110,7 +111,7 @@ update_installmd() {
   log "Updating docs/install.md"
   prev_major_minor_version=$(echo "$PREV_DRIVER_VERSION" | sed 's/v\([0-9]*\.[0-9]*\).*/\1/')
   new_major_minor_version=$(echo "$NEW_DRIVER_VERSION" | sed 's/v\([0-9]*\.[0-9]*\).*/\1/')
-  chart_version=$(yq '.version' "$CHART_PATH")
+  chart_version=$("${YQ_BIN}" '.version' "$CHART_PATH")
   $SED "s/?ref=release-$prev_major_minor_version/?ref=release-$new_major_minor_version/g" -i "$INSTALL_MD_PATH"
   $SED "/^#### Helm$/,/^Review the/ s/--version [0-9][0-9.]*/--version $chart_version/g" -i "$INSTALL_MD_PATH"
 }
@@ -120,13 +121,13 @@ update_chart_and_overlays() {
   new_driver_version_no_prefix=$(echo "$NEW_DRIVER_VERSION" | sed 's/v//')
 
   # Set appVersion to new driver version
-  yq ".appVersion=\"$new_driver_version_no_prefix\"" -i "$CHART_PATH"
+  "${YQ_BIN}" ".appVersion=\"$new_driver_version_no_prefix\"" -i "$CHART_PATH"
   # If minor version has changed, set chart version to appVersion with 2 as major version
   # If not (patch release), just bump the chart patch version
   if [ "${PREV_DRIVER_VERSION%.*}" != "${NEW_DRIVER_VERSION%.*}" ]; then
-    yq ".version = (\"$new_driver_version_no_prefix\" | split(\".\") | .[0] = \"2\" | join(\".\"))" -i "$CHART_PATH"
+    "${YQ_BIN}" ".version = (\"$new_driver_version_no_prefix\" | split(\".\") | .[0] = \"2\" | join(\".\"))" -i "$CHART_PATH"
   else
-    yq '.version |= (split(".") | .[2] |= (to_number + 1) | join("."))' -i "$CHART_PATH"
+    "${YQ_BIN}" '.version |= (split(".") | .[2] |= (to_number + 1) | join("."))' -i "$CHART_PATH"
   fi
 
   (
@@ -151,8 +152,8 @@ Before you submit the release PR, you must also:
 }
 
 main() {
-  check_dependencies
   parse_args "$@"
+  check_dependencies
 
   update_upstream_repo
   print_rest_of_release_steps

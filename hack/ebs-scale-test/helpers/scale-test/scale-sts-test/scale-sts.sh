@@ -44,7 +44,7 @@ sts_scale_test() {
 
 wait_for_pvs_to_delete() {
   while true; do
-    pv_count=$(kubectl get pv -o json | jq '.items | length')
+    pv_count=$(kubectl get pv -o json | "${JQ_BIN}" '.items | length')
     if [ "$pv_count" -eq 0 ]; then
       echo "No PVs exist in the cluster, proceeding..."
       break
