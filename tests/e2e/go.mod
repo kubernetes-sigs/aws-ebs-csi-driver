@@ -4,10 +4,10 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.356.1
-	github.com/aws/aws-sdk-go-v2/service/fis v1.47.0
+	github.com/aws/aws-sdk-go-v2/service/fis v1.48.2
 	github.com/google/uuid v1.6.0
 	github.com/kubernetes-csi/external-snapshotter/client/v4 v4.2.0
-	github.com/kubernetes-sigs/aws-ebs-csi-driver v1.69.0
+	github.com/kubernetes-sigs/aws-ebs-csi-driver v1.70.0
 	github.com/onsi/ginkgo/v2 v2.40.0
 	github.com/onsi/gomega v1.47.2
 	k8s.io/api v0.38.0
@@ -19,7 +19,7 @@ require (
 )
 
 require (
-	cel.dev/cel-go v0.33.4 // indirect
+	cel.dev/cel-go v0.33.5 // indirect
 	cel.dev/expr v0.27.0 // indirect
 	cyphar.com/go-pathrs v0.2.7 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
@@ -114,7 +114,7 @@ require (
 	go.uber.org/automaxprocs v1.6.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
@@ -146,7 +146,7 @@ require (
 	k8s.io/mount-utils v0.38.0 // indirect
 	k8s.io/streaming v0.38.0 // indirect
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd // indirect
-	sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.37.2 // indirect
+	sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.37.3 // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
 	sigs.k8s.io/kustomize/api v0.21.3 // indirect
 	sigs.k8s.io/kustomize/kyaml v0.21.3 // indirect
