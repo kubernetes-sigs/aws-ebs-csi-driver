@@ -208,6 +208,10 @@ fi
 
 ## Cleanup
 
+function delete_resources() {
+  kubectl delete --kubeconfig "${KUBECONFIG}" --request-timeout=30s --timeout=5m "$@"
+}
+
 if [[ "${HELM_CT_TEST}" != true ]]; then
   # If there are more than 3 restarts in any single container fail the test and print table with restarts.
   POD_RESTARTS=$(kubectl get pods -n kube-system -l "app.kubernetes.io/name=aws-ebs-csi-driver" -o json --kubeconfig "${KUBECONFIG}" |
@@ -218,6 +222,15 @@ if [[ "${HELM_CT_TEST}" != true ]]; then
     kubectl get pods -n kube-system -l "app.kubernetes.io/name=aws-ebs-csi-driver" -o custom-columns="POD:.metadata.name,CONTAINER:.spec.containers[*].name,RESTARTS:.status.containerStatuses[*].restartCount" --kubeconfig "${KUBECONFIG}"
     TEST_PASSED=1
   fi
+  if [ -n "${PROW_JOB_ID:-}" ]; then
+    loudecho "Removing test storage"
+    delete_resources namespaces --selector=e2e-run
+    if [[ "${EBS_INSTALL_SNAPSHOT}" == true ]]; then
+      delete_resources volumesnapshotcontents.snapshot.storage.k8s.io --all
+    fi
+    delete_resources persistentvolumes --all
+  fi
+
   if [ -z "${SKIP_DRIVER_INSTALL+x}" ]; then
     uninstall_driver
   fi
@@ -229,11 +242,9 @@ fi
 
 if [[ "${EBS_INSTALL_SNAPSHOT}" == true ]]; then
   loudecho "Removing snapshot controller and CRDs"
-  kubectl delete --kubeconfig "${KUBECONFIG}" -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/deploy/kubernetes/snapshot-controller/rbac-snapshot-controller.yaml
-  kubectl delete --kubeconfig "${KUBECONFIG}" -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/deploy/kubernetes/snapshot-controller/setup-snapshot-controller.yaml
-  kubectl delete --kubeconfig "${KUBECONFIG}" -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/client/config/crd/snapshot.storage.k8s.io_volumesnapshotclasses.yaml
-  kubectl delete --kubeconfig "${KUBECONFIG}" -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/client/config/crd/snapshot.storage.k8s.io_volumesnapshotcontents.yaml
-  kubectl delete --kubeconfig "${KUBECONFIG}" -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/client/config/crd/snapshot.storage.k8s.io_volumesnapshots.yaml
+  delete_resources -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/deploy/kubernetes/snapshot-controller/rbac-snapshot-controller.yaml
+  delete_resources -f https://raw.githubusercontent.com/kubernetes-csi/external-snapshotter/"${EBS_INSTALL_SNAPSHOT_VERSION}"/deploy/kubernetes/snapshot-controller/setup-snapshot-controller.yaml
+  delete_resources crd volumesnapshotclasses.snapshot.storage.k8s.io volumesnapshotcontents.snapshot.storage.k8s.io volumesnapshots.snapshot.storage.k8s.io
 fi
 
 ## Output result
