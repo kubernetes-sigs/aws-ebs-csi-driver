@@ -18,7 +18,11 @@ metadata:
   name: {{ .Env.CLUSTER_NAME }}
   region: {{ .Env.REGION }}
   version: "{{ .Env.K8S_VERSION }}"
+{{- if .Env.SHARED_VPC_CONFIG }}
+vpc: {{ .Env.SHARED_VPC_CONFIG }}
+{{- else }}
 availabilityZones: [{{ .Env.ZONES }}]
+{{- end }}
 autoModeConfig:
   enabled: false
 iam:

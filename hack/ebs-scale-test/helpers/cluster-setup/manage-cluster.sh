@@ -147,7 +147,7 @@ cleanup_karpenter() {
   helm uninstall karpenter -n "kube-system" || true
   eksctl delete podidentityassociation --cluster "${CLUSTER_NAME}" --namespace kube-system --service-account-name karpenter || true
   aws ec2 describe-launch-templates --filters "Name=tag:karpenter.k8s.aws/cluster,Values=${CLUSTER_NAME}" |
-    jq -r ".LaunchTemplates[].LaunchTemplateName" |
+    "${JQ_BIN}" -r ".LaunchTemplates[].LaunchTemplateName" |
     xargs -I{} aws ec2 delete-launch-template --launch-template-name {}
   aws cloudformation delete-stack --stack-name "Karpenter-${CLUSTER_NAME}" || true
 

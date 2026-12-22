@@ -18,6 +18,7 @@ set -euo pipefail
 export AWS_EXECUTION_ENV="aws-ebs-csi-driver-scale-test-dev"
 
 BASE_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+JQ_BIN="${BASE_DIR}/../../bin/jq"
 
 ## Overridable environment variables. See README.md
 export CLUSTER_TYPE
@@ -71,7 +72,7 @@ usage() {
 }
 
 check_dependencies_helper() {
-  local readonly dependencies=("kubectl" "aws" "eksctl" "gomplate" "jq" "prom2json")
+  local readonly dependencies=("kubectl" "aws" "eksctl" "gomplate" "make" "prom2json")
 
   for cmd in "${dependencies[@]}"; do
     if ! command -v "${cmd}" &>/dev/null; then
@@ -128,6 +129,7 @@ main() {
   # Check params
   [[ $# -ne 1 ]] && usage
   check_dependencies_helper
+  make -C "${BASE_DIR}/../.." bin/jq
 
   # Make tmp directory if it doesn't exist
   mkdir -p "$EXPORT_DIR"

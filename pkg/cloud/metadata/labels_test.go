@@ -540,7 +540,7 @@ func makeMigratedPV(name, volumeID string) corev1.PersistentVolume {
 		Name: name,
 		Spec: corev1.PersistentVolumeSpec{
 			PersistentVolumeSource: corev1.PersistentVolumeSource{
-				AWSElasticBlockStore: &corev1.AWSElasticBlockStoreVolumeSource{
+				AWSElasticBlockStore: &corev1.AWSElasticBlockStoreVolumeSource{ //nolint:staticcheck // Cover migrated in-tree EBS volumes.
 					VolumeID: volumeID,
 				},
 			},
