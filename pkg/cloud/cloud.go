@@ -1728,7 +1728,8 @@ func (c *cloud) IsVolumeInitialized(ctx context.Context, volumeID string) (bool,
 	case volInit.estimatedInitializationTime.IsZero():
 		volumeStatusItem, err = c.describeVolumeStatus(ctx, volumeID, false /* callASAP */)
 		if err != nil && ctx.Err() != nil {
-			// The slow batch result is dropped when ctx is done, so setting the estimate to now makes the next call check DVS right away.
+			// The slow batch result is dropped, so make the next call check DVS right away.
+			// Otherwise a caller whose timeout is shorter than the slow batch delay may never get a result.
 			c.volumeInitializations.Set(volumeID, &volumeInitialization{estimatedInitializationTime: time.Now()})
 		}
 	// Case 4: We have an estimated time for initialization. Wait to call DVS again until then unless RPC ctx is done.
@@ -1823,7 +1824,8 @@ func (c *cloud) describeVolumeStatus(ctx context.Context, volumeID string, callA
 	ch := make(chan batcher.BatchResult[*types.VolumeStatusItem], 1)
 
 	var b volumeStatusBatcher
-	// A fast check is bounded by batchDescribeTimeout, so it waits for its result even after ctx is done and lets the caller cache it.
+	// A fast check is bounded by fastVolumeStatusBatchMaxDelay plus batchDescribeTimeout,
+	// so it waits for its result even after ctx is done and lets the caller cache it.
 	var done <-chan struct{}
 	if callASAP {
 		b = c.bm.volumeStatusIDBatcherFast
