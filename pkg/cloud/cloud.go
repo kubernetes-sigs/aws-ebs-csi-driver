@@ -1448,25 +1448,32 @@ func (c *cloud) AttachDisk(ctx context.Context, volumeID, nodeID string, knownSi
 		return c.attachDiskHyperPod(ctx, volumeID, nodeID)
 	}
 
+	// Instance and volume lookups use independent batchers. Overlap their
+	// batch windows, but wait for both results before considering failover.
+	var wg sync.WaitGroup
+	var volume *types.Volume
+	var volumeErr error
+	if !knownSingleAZ {
+		wg.Go(func() {
+			volume, volumeErr = c.getVolume(ctx, &ec2.DescribeVolumesInput{
+				VolumeIds: []string{volumeID},
+			})
+		})
+	}
 	instance, err := c.getInstance(ctx, nodeID)
+	wg.Wait()
 	if err != nil {
 		return "", err
 	}
-
-	if !knownSingleAZ {
-		volume, err := c.getVolume(ctx, &ec2.DescribeVolumesInput{
-			VolumeIds: []string{volumeID},
-		})
-		if err != nil {
-			if errors.Is(err, ErrNotFound) || isAWSErrorVolumeNotFound(err) {
-				return "", fmt.Errorf("%w: volume %q", ErrNotFound, volumeID)
-			}
-			return "", fmt.Errorf("could not describe volume %q for attach: %w", volumeID, err)
+	if volumeErr != nil {
+		if errors.Is(volumeErr, ErrNotFound) || isAWSErrorVolumeNotFound(volumeErr) {
+			return "", fmt.Errorf("%w: volume %q", ErrNotFound, volumeID)
 		}
-		if isMultiAZVolume(volume) {
-			if err := c.failoverIfNeeded(ctx, volume, instance); err != nil {
-				return "", err
-			}
+		return "", fmt.Errorf("could not describe volume %q for attach: %w", volumeID, volumeErr)
+	}
+	if isMultiAZVolume(volume) {
+		if err := c.failoverIfNeeded(ctx, volume, instance); err != nil {
+			return "", err
 		}
 	}
 
