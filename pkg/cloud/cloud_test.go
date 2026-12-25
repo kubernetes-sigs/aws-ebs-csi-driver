@@ -3299,6 +3299,31 @@ func TestAttachDiskProbesVolumeWithoutMultiAZMarker(t *testing.T) {
 	assert.Equal(t, defaultPath, devicePath)
 }
 
+func TestDetachDiskRequiresNodeID(t *testing.T) {
+	c := newCloud(NewMockEC2API(gomock.NewController(t)))
+	require.ErrorIs(t, c.DetachDisk(t.Context(), defaultVolumeID, ""), ErrInvalidRequest)
+}
+
+func TestDetachDiskReleasesLocalReservation(t *testing.T) {
+	mockEC2 := NewMockEC2API(gomock.NewController(t))
+	c := newCloud(mockEC2).(*cloud)
+	instance := &types.Instance{InstanceId: aws.String(defaultNodeID)}
+	device, err := c.dm.NewDevice(instance, defaultVolumeID, new(sync.Map), 1)
+	require.NoError(t, err)
+	device.Taint()
+	device.Release(false)
+	reserved, err := c.dm.GetDevice(instance, defaultVolumeID)
+	require.NoError(t, err)
+	require.True(t, reserved.IsAlreadyAssigned)
+
+	mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), createDetachRequest(defaultVolumeID, defaultNodeID), testutil.EC2Options()).
+		Return(nil, &smithy.GenericAPIError{Code: "InvalidAttachment.NotFound"})
+	require.ErrorIs(t, c.DetachDisk(t.Context(), defaultVolumeID, defaultNodeID), ErrNotFound)
+	remaining, err := c.dm.GetDevice(instance, defaultVolumeID)
+	require.NoError(t, err)
+	assert.False(t, remaining.IsAlreadyAssigned)
+}
+
 func TestDetachDisk(t *testing.T) {
 	testCases := []struct {
 		name     string
@@ -3314,14 +3339,22 @@ func TestDetachDisk(t *testing.T) {
 			expErr:   nil,
 			mockFunc: func(mockEC2 *MockEC2API, ctx context.Context, volumeID, nodeID string) {
 				volumeRequest := createVolumeRequest(volumeID)
-				instanceRequest := createInstanceRequest(nodeID)
 				detachRequest := createDetachRequest(volumeID, nodeID)
 
 				gomock.InOrder(
-					mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), instanceRequest).Return(newDescribeInstancesOutput(nodeID), nil),
 					mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), detachRequest, testutil.EC2Options()).Return(nil, nil),
 					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), volumeRequest).Return(createDescribeVolumesOutput([]*string{&volumeID}, nodeID, "", "detached"), nil),
 				)
+			},
+		},
+		{
+			name:     "missing instance",
+			volumeID: defaultVolumeID,
+			nodeID:   defaultNodeID,
+			expErr:   ErrNotFound,
+			mockFunc: func(mockEC2 *MockEC2API, ctx context.Context, volumeID, nodeID string) {
+				mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), createDetachRequest(volumeID, nodeID), testutil.EC2Options()).
+					Return(nil, &smithy.GenericAPIError{Code: "InvalidInstanceID.NotFound"})
 			},
 		},
 		{
@@ -3330,13 +3363,8 @@ func TestDetachDisk(t *testing.T) {
 			nodeID:   "node-1234",
 			expErr:   fmt.Errorf("could not detach volume %q from node %q: %w", defaultVolumeID, defaultNodeID, errors.New("DetachVolume error")),
 			mockFunc: func(mockEC2 *MockEC2API, ctx context.Context, volumeID, nodeID string) {
-				instanceRequest := createInstanceRequest(nodeID)
 				detachRequest := createDetachRequest(volumeID, nodeID)
-
-				gomock.InOrder(
-					mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), instanceRequest).Return(newDescribeInstancesOutput(nodeID), nil),
-					mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), detachRequest, testutil.EC2Options()).Return(nil, errors.New("DetachVolume error")),
-				)
+				mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), detachRequest, testutil.EC2Options()).Return(nil, errors.New("DetachVolume error"))
 			},
 		},
 		{
@@ -3345,13 +3373,8 @@ func TestDetachDisk(t *testing.T) {
 			nodeID:   "node-1234",
 			expErr:   fmt.Errorf("could not detach volume %q from node %q: %w", defaultVolumeID, defaultNodeID, ErrNotFound),
 			mockFunc: func(mockEC2 *MockEC2API, ctx context.Context, volumeID, nodeID string) {
-				instanceRequest := createInstanceRequest(nodeID)
 				detachRequest := createDetachRequest(volumeID, nodeID)
-
-				gomock.InOrder(
-					mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), instanceRequest).Return(newDescribeInstancesOutput(nodeID), nil),
-					mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), detachRequest, testutil.EC2Options()).Return(nil, ErrNotFound),
-				)
+				mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), detachRequest, testutil.EC2Options()).Return(nil, ErrNotFound)
 			},
 		},
 	}
