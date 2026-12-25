@@ -2222,10 +2222,12 @@ func TestCreateDisk(t *testing.T) {
 			ctx, ctxCancel := context.WithDeadline(t.Context(), time.Now().Add(defaultCreateDiskDeadline))
 			defer ctxCancel()
 
+			var probedIOPS bool
 			if tc.expCreateVolumeInput != nil {
 				mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
 					func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
 						if input.DryRun != nil && *input.DryRun {
+							probedIOPS = true
 							return nil, dryRunMaxIOPSError(input.VolumeType)
 						}
 						expectedVolumeType := tc.diskOptions.VolumeType
@@ -2335,6 +2337,7 @@ func TestCreateDisk(t *testing.T) {
 				mockEC2.EXPECT().CreateVolume(testutil.AnyContext(), testutil.EC2Input(&ec2.CreateVolumeInput{}), testutil.EC2Options()).DoAndReturn(
 					func(_ context.Context, input *ec2.CreateVolumeInput, _ ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error) {
 						if input.DryRun != nil && *input.DryRun {
+							probedIOPS = true
 							return nil, dryRunMaxIOPSError(input.VolumeType)
 						}
 						return nil, errors.New("unexpected non-dry-run call")
@@ -2360,6 +2363,8 @@ func TestCreateDisk(t *testing.T) {
 				if tc.expErr != nil {
 					t.Fatal("CreateDisk() failed: expected error, got nothing")
 				} else {
+					wantProbe := tc.diskOptions.IOPS > 0 || tc.diskOptions.IOPSPerGB > 0
+					assert.Equal(t, wantProbe, probedIOPS, "unexpected IOPS limit probe")
 					if tc.expDisk.CapacityGiB != disk.CapacityGiB {
 						t.Fatalf("CreateDisk() failed: expected capacity %d, got %d", tc.expDisk.CapacityGiB, disk.CapacityGiB)
 					}
@@ -2620,6 +2625,7 @@ func TestCreateDiskClientToken(t *testing.T) {
 	const volumeID = "vol-abcd1234"
 	diskOptions := &DiskOptions{
 		CapacityBytes:    util.GiBToBytes(1),
+		IOPS:             3000, // Exercise the initial limit probe and cache hits on retries.
 		Tags:             map[string]string{VolumeNameTagKey: volumeName, AwsEbsDriverTagKey: "true"},
 		AvailabilityZone: defaultZone,
 	}
