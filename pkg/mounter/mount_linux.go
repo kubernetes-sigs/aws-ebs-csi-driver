@@ -27,7 +27,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -214,16 +213,24 @@ func (m *NodeMounter) IsBlockDevice(fullPath string) (bool, error) {
 
 // GetBlockSizeBytes gets the size of the disk in bytes.
 func (m *NodeMounter) GetBlockSizeBytes(devicePath string) (int64, error) {
-	output, err := m.Exec.Command("blockdev", "--getsize64", devicePath).Output()
+	fd, err := unix.Open(devicePath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, fmt.Errorf("error when getting size of block volume at path %s: output: %s, err: %w", devicePath, string(output), err)
+		return -1, fmt.Errorf("open block device %q: %w", devicePath, err)
 	}
-	strOut := strings.TrimSpace(string(output))
-	gotSizeBytes, err := strconv.ParseInt(strOut, 10, 64)
+
+	// Query the same byte count as blockdev --getsize64 without starting a process.
+	size, err := unix.IoctlGetUint64(fd, unix.BLKGETSIZE64)
+	closeErr := unix.Close(fd)
 	if err != nil {
-		return -1, fmt.Errorf("failed to parse size %s as int", strOut)
+		return -1, fmt.Errorf("get size of block device %q: %w", devicePath, err)
 	}
-	return gotSizeBytes, nil
+	if closeErr != nil {
+		return -1, fmt.Errorf("close block device %q: %w", devicePath, closeErr)
+	}
+	if size > math.MaxInt64 {
+		return -1, fmt.Errorf("size of block device %q exceeds int64 maximum", devicePath)
+	}
+	return int64(size), nil
 }
 
 // appendPartition appends the partition to the device path.
