@@ -5677,6 +5677,12 @@ func TestIsVolumeInitialized(t *testing.T) {
 			cachedAddedETATime: -time.Nanosecond,
 		},
 		{
+			name:               "cache hit + passed ETA: DSV returns initializing with no ETA, so clear the ETA",
+			dvsOutput:          &volumeStatusInitializingNoEta,
+			cacheHit:           true,
+			cachedAddedETATime: -time.Nanosecond,
+		},
+		{
 			name: "edge case cache miss: DSV doesn't return initialization-state, still return true",
 			dvsOutput: &types.VolumeStatusItem{
 				VolumeStatus: &types.VolumeStatusInfo{
@@ -5743,6 +5749,184 @@ func TestIsVolumeInitialized(t *testing.T) {
 				} else {
 					confirmInitializationCacheUpdated(t, c.volumeInitializations, volID, volumeStatusInitialized)
 				}
+			})
+		})
+	}
+}
+
+// heldVolumeStatusBatcher keeps its first `hold` tasks without answering, like a slow batch that has not run yet.
+// It answers later tasks with an error, so a fast check sent to it by mistake fails the test instead of panicking.
+type heldVolumeStatusBatcher struct {
+	hold        int
+	resultChans []chan batcher.BatchResult[*types.VolumeStatusItem]
+}
+
+func (b *heldVolumeStatusBatcher) AddTask(_ string, resultChan chan batcher.BatchResult[*types.VolumeStatusItem]) {
+	if len(b.resultChans) < b.hold {
+		b.resultChans = append(b.resultChans, resultChan)
+		return
+	}
+	go func() {
+		resultChan <- batcher.BatchResult[*types.VolumeStatusItem]{Err: errors.New("unexpected slow batch task")}
+	}()
+}
+
+func TestIsVolumeInitializedStopsAtDeadline(t *testing.T) {
+	timeout := 15 * time.Second
+	testCases := []struct {
+		name   string
+		newCtx func(parent context.Context) (context.Context, context.CancelFunc)
+		expErr error
+	}{
+		{
+			name: "deadline exceeded",
+			newCtx: func(parent context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(parent, timeout)
+			},
+			expErr: context.DeadlineExceeded,
+		},
+		{
+			// A real call usually ends this way: when the caller's deadline passes, gRPC cancels the request's ctx.
+			name: "canceled",
+			newCtx: func(parent context.Context) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(parent)
+				time.AfterFunc(timeout, cancel)
+				return ctx, cancel
+			},
+			expErr: context.Canceled,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				volID := "vol-test"
+				// The volume is initializing with no estimate, so IsVolumeInitialized waits for the slow batcher.
+				volInitCache := expiringcache.New[string, volumeInitialization](cacheForgetDelay)
+				volInitCache.Set(volID, &volumeInitialization{initialized: false})
+				slowBatcher := &heldVolumeStatusBatcher{hold: 1}
+				mockEC2 := NewMockEC2API(gomock.NewController(t))
+				// The fast batch takes time, so a fast check after the deadline makes the call return late.
+				fastBatchDelay := time.Second
+				c := &cloud{
+					ec2:                   mockEC2,
+					volumeInitializations: volInitCache,
+					bm: &batcherManager{
+						volumeStatusIDBatcherFast: newTestVolumeStatusBatcher(fastBatchDelay, mockEC2),
+						volumeStatusIDBatcherSlow: slowBatcher,
+					},
+				}
+
+				// Set the EC2 expectation before the first call, so an early DescribeVolumeStatus call fails the test instead of panicking.
+				mockEC2.EXPECT().DescribeVolumeStatus(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumeStatusInput{})).Return(&ec2.DescribeVolumeStatusOutput{
+					VolumeStatuses: []types.VolumeStatusItem{{
+						VolumeId: aws.String(volID),
+						VolumeStatus: &types.VolumeStatusInfo{
+							Details: []types.VolumeStatusDetails{{Name: types.VolumeStatusNameInitializationState, Status: aws.String(VolumeStatusInitializedState)}},
+						},
+					}},
+				}, nil)
+				ctx, cancel := tc.newCtx(t.Context())
+				defer cancel()
+
+				var initialized bool
+				var err error
+				returned := make(chan struct{})
+				go func() {
+					defer close(returned)
+					initialized, err = c.IsVolumeInitialized(ctx, volID)
+				}()
+				synctest.Sleep(timeout - time.Nanosecond)
+				// Until the call gives up, other calls must keep using the slow batch.
+				volInit, ok := c.volumeInitializations.Get(volID)
+				require.True(t, ok)
+				assert.Zero(t, volInit.estimatedInitializationTime)
+				synctest.Sleep(time.Nanosecond)
+				require.Len(t, slowBatcher.resultChans, 1)
+				select {
+				case <-returned:
+				default:
+					// Release the call so the test fails instead of panicking with a synctest deadlock.
+					slowBatcher.resultChans[0] <- batcher.BatchResult[*types.VolumeStatusItem]{}
+					t.Error("IsVolumeInitialized did not return at the deadline")
+					<-returned
+					t.FailNow()
+				}
+				require.ErrorIs(t, err, tc.expErr)
+				assert.False(t, initialized)
+
+				// The real batcher sends with a blocking send, so this late send must not block.
+				select {
+				case slowBatcher.resultChans[0] <- batcher.BatchResult[*types.VolumeStatusItem]{}:
+				default:
+					t.Fatal("sending the late result would block the batcher")
+				}
+
+				// The first call set the estimate to now, so the next call waits only for the fast batch.
+				nextCtx, nextCancel := context.WithTimeout(t.Context(), timeout)
+				defer nextCancel()
+				start := time.Now()
+				initialized, err = c.IsVolumeInitialized(nextCtx, volID)
+				require.NoError(t, err)
+				assert.True(t, initialized)
+				assert.Equal(t, fastBatchDelay, time.Since(start))
+			})
+		})
+	}
+}
+
+func TestIsVolumeInitializedWaitsForFastBatchAfterDeadline(t *testing.T) {
+	testCases := []struct {
+		name string
+		// estimateCached sets the cached estimate to now, as a call does when it stops waiting for a slow batch.
+		estimateCached bool
+	}{
+		{name: "cache miss"},
+		{name: "cache hit + ETA reached", estimateCached: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				volID := "vol-test"
+				volInitCache := expiringcache.New[string, volumeInitialization](cacheForgetDelay)
+				if tc.estimateCached {
+					volInitCache.Set(volID, &volumeInitialization{estimatedInitializationTime: time.Now()})
+				}
+				mockEC2 := NewMockEC2API(gomock.NewController(t))
+				// The fast batch takes longer than the ctx timeout, so ctx is done before its result arrives.
+				fastBatchDelay := 20 * time.Second
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				// Let the fast batch finish even if IsVolumeInitialized returns early, so the test fails instead of panicking.
+				defer time.Sleep(fastBatchDelay)
+				c := &cloud{
+					ec2:                   mockEC2,
+					volumeInitializations: volInitCache,
+					bm: &batcherManager{
+						volumeStatusIDBatcherFast: newTestVolumeStatusBatcher(fastBatchDelay, mockEC2),
+						volumeStatusIDBatcherSlow: &heldVolumeStatusBatcher{},
+					},
+				}
+				mockEC2.EXPECT().DescribeVolumeStatus(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeVolumeStatusInput{})).Return(&ec2.DescribeVolumeStatusOutput{
+					VolumeStatuses: []types.VolumeStatusItem{{
+						VolumeId: aws.String(volID),
+						VolumeStatus: &types.VolumeStatusInfo{
+							Details: []types.VolumeStatusDetails{{Name: types.VolumeStatusNameInitializationState, Status: aws.String(VolumeStatusInitializedState)}},
+						},
+					}},
+				}, nil)
+
+				initialized, err := c.IsVolumeInitialized(ctx, volID)
+				require.NoError(t, err)
+				assert.True(t, initialized)
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+				// The result is cached, so the next retry returns true without calling DescribeVolumeStatus.
+				// Check the cache before the retry, so a missing result fails the test instead of panicking.
+				volInit, ok := c.volumeInitializations.Get(volID)
+				require.True(t, ok)
+				require.True(t, volInit.initialized)
+				initialized, err = c.IsVolumeInitialized(ctx, volID)
+				require.NoError(t, err)
+				assert.True(t, initialized)
 			})
 		})
 	}
@@ -6514,7 +6698,7 @@ func confirmInitializationCacheUpdated(tb testing.TB, cache expiringcache.Expiri
 		tb.Fatalf("IsVolumeInitialized() did not cache DescribeVolumeStatus result for volume %s", volID)
 	// Check 2: Cache entry should match initialization state of DescribeVolumeStatus output
 	case wasVolumeInitializing == val.initialized:
-		tb.Fatalf("IsVolumeInitialized() did not cache DescribeVolumeStatus result correctly for volume %s. Expected initialized to be %t got %t", volID, wasVolumeInitializing, val.initialized)
+		tb.Fatalf("IsVolumeInitialized() did not cache DescribeVolumeStatus result correctly for volume %s. Expected initialized to be %t got %t", volID, !wasVolumeInitializing, val.initialized)
 	// Check 3: Cache should have estimated initialization time if volume initializing at provisioned rate
 	case dvsOutput.InitializationStatusDetails != nil &&
 		dvsOutput.InitializationStatusDetails.EstimatedTimeToCompleteInSeconds != nil &&
@@ -6522,10 +6706,9 @@ func confirmInitializationCacheUpdated(tb testing.TB, cache expiringcache.Expiri
 		tb.Fatalf("IsVolumeInitialized() did not cache DescribeVolumeStatus result correctly for volume %s. Expected estimatedInitializationTime to be non-zero because volume created with initializationRate", volID)
 	// Check 4: Cache should not have estimated initialization time if volume status didn't have estimated initialization time
 	case wasVolumeInitializing &&
-		dvsOutput.InitializationStatusDetails != nil &&
-		dvsOutput.InitializationStatusDetails.EstimatedTimeToCompleteInSeconds != nil &&
-		val.estimatedInitializationTime.IsZero():
-		tb.Fatalf("IsVolumeInitialized() did not cache DescribeVolumeStatus result correctly for volume %s. Expected estimatedInitializationTime to be zero because volume not created with initializationRate", volID)
+		(dvsOutput.InitializationStatusDetails == nil || dvsOutput.InitializationStatusDetails.EstimatedTimeToCompleteInSeconds == nil) &&
+		!val.estimatedInitializationTime.IsZero():
+		tb.Fatalf("IsVolumeInitialized() did not cache DescribeVolumeStatus result correctly for volume %s. Expected estimatedInitializationTime to be zero because DescribeVolumeStatus returned no estimated time", volID)
 	default:
 		return
 	}
