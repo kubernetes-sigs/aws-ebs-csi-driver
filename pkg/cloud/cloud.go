@@ -861,19 +861,21 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 	// We use a sha256 hash to guarantee the token that is less than or equal to 64 characters
 	clientToken := sha256.Sum256([]byte(tokenBase))
 
+	azParams := getVolumeLimitsParams{
+		availabilityZone:   zone,
+		availabilityZoneId: zoneID,
+		outpostArn:         diskOptions.OutpostArn,
+		configurationType:  diskOptions.ConfigurationType,
+		standbyZones:       standbyZones,
+	}
+
 	if diskOptions.IOPS > 0 {
 		iops = diskOptions.IOPS
 	} else if diskOptions.IOPSPerGB > 0 {
 		iops = diskOptions.IOPSPerGB * capacityGiB
 	}
 	if iops > 0 {
-		iopsLimits := c.getVolumeLimits(ctx, createType, getVolumeLimitsParams{
-			availabilityZone:   zone,
-			availabilityZoneId: zoneID,
-			outpostArn:         diskOptions.OutpostArn,
-			configurationType:  diskOptions.ConfigurationType,
-			standbyZones:       standbyZones,
-		})
+		iopsLimits := c.getVolumeLimits(ctx, createType, azParams)
 		iops = capIOPS(createType, capacityGiB, iops, iopsLimits, diskOptions.AllowIOPSPerGBIncrease)
 	}
 
