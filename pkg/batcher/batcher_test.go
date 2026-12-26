@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -167,6 +168,30 @@ func TestBatcher(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDuplicateTaskKeepsBatchDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const delay = 500 * time.Millisecond
+		b := New(10, delay, mockExecution)
+		defer close(b.taskChan)
+
+		first := make(chan BatchResult[string], 1)
+		second := make(chan BatchResult[string], 1)
+		start := time.Now()
+		b.AddTask("node", first)
+		time.Sleep(delay / 2)
+		b.AddTask("node", second)
+
+		for _, ch := range []chan BatchResult[string]{first, second} {
+			if got := <-ch; got.Err != nil || got.Result != "node" {
+				t.Fatalf("unexpected result: %+v", got)
+			}
+		}
+		if elapsed := time.Since(start); elapsed != delay {
+			t.Fatalf("batch completed after %v, want %v", elapsed, delay)
+		}
+	})
 }
 
 func TestBatcherConcurrentTaskAdditions(t *testing.T) {

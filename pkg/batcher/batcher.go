@@ -126,7 +126,10 @@ func (b *Batcher[InputType, ResultType]) taskManager() {
 			klog.V(7).InfoS("taskManager: maxDelay execution")
 			exec()
 
-		case t := <-b.taskChan:
+		case t, ok := <-b.taskChan:
+			if !ok {
+				return
+			}
 			if _, exists := b.pendingTasks[t.task]; exists {
 				klog.InfoS("taskManager: duplicate task detected", "task", t.task)
 			} else {
@@ -134,7 +137,8 @@ func (b *Batcher[InputType, ResultType]) taskManager() {
 			}
 			b.pendingTasks[t.task] = append(b.pendingTasks[t.task], t.resultChan)
 
-			if len(b.pendingTasks) == 1 {
+			// Duplicate tasks must not extend the first task's deadline.
+			if timerCh == nil {
 				klog.V(7).InfoS("taskManager: starting maxDelay timer")
 				timerCh = time.After(b.maxDelay)
 			}
