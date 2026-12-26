@@ -1593,20 +1593,17 @@ func (c *cloud) DetachDisk(ctx context.Context, volumeID, nodeID string) error {
 	if util.IsHyperPodNode(nodeID) {
 		return c.detachDiskHyperPod(ctx, volumeID, nodeID)
 	}
-	instance, err := c.getInstance(ctx, nodeID)
-	if err != nil {
-		return err
+	if nodeID == "" {
+		return fmt.Errorf("%w: missing node ID for detach", ErrInvalidRequest)
 	}
 
-	device, err := c.dm.GetDevice(instance, volumeID)
+	// DetachVolume targets the instance and volume IDs directly. Only local
+	// reservations left by a failed attach need releasing, so omit EC2 mappings.
+	device, err := c.dm.GetDevice(&types.Instance{InstanceId: aws.String(nodeID)}, volumeID)
 	if err != nil {
 		return err
 	}
 	defer device.Release(true)
-
-	if !device.IsAlreadyAssigned {
-		klog.InfoS("DetachDisk: called on non-attached volume", "volumeID", volumeID)
-	}
 
 	request := &ec2.DetachVolumeInput{
 		InstanceId: aws.String(nodeID),
@@ -1619,6 +1616,7 @@ func (c *cloud) DetachDisk(ctx context.Context, volumeID, nodeID string) error {
 	if err != nil {
 		if isAWSErrorIncorrectState(err) ||
 			isAWSErrorInvalidAttachmentNotFound(err) ||
+			isAWSErrorInstanceNotFound(err) ||
 			isAWSErrorVolumeNotFound(err) {
 			metrics.AsyncEC2Metrics().ClearDetachMetric(volumeID, nodeID)
 			return ErrNotFound
@@ -1626,7 +1624,7 @@ func (c *cloud) DetachDisk(ctx context.Context, volumeID, nodeID string) error {
 		return fmt.Errorf("could not detach volume %q from node %q: %w", volumeID, nodeID, err)
 	}
 
-	attachment, err := c.WaitForAttachmentState(ctx, types.VolumeAttachmentStateDetached, volumeID, *instance.InstanceId, "", false, nil)
+	attachment, err := c.WaitForAttachmentState(ctx, types.VolumeAttachmentStateDetached, volumeID, nodeID, "", false, nil)
 	if err != nil {
 		return err
 	}
