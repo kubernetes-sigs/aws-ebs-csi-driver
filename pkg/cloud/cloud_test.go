@@ -3216,6 +3216,7 @@ func TestAttachDiskFailsOverMultiAZVolume(t *testing.T) {
 		}
 	}
 
+	probe := mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(volume("us-east-1a", nil), nil)
 	gomock.InOrder(
 		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(&ec2.DescribeInstancesOutput{
 			Reservations: []types.Reservation{
@@ -3229,11 +3230,10 @@ func TestAttachDiskFailsOverMultiAZVolume(t *testing.T) {
 				},
 			},
 		}, nil),
-		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(volume("us-east-1a", nil), nil),
 		mockEC2.EXPECT().FailoverVolumes(testutil.AnyContext(), gomock.Eq(&ec2.FailoverVolumesInput{
 			VolumeId:                     aws.String(defaultVolumeID),
 			SourceActiveAvailabilityZone: aws.String("us-east-1a"),
-		}), testutil.EC2Options()).Return(&ec2.FailoverVolumesOutput{}, nil),
+		}), testutil.EC2Options()).After(probe).Return(&ec2.FailoverVolumesOutput{}, nil),
 		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(volume("us-east-1b", nil), nil),
 		mockEC2.EXPECT().DescribeInstanceTypes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeInstanceTypesInput{})).Return(&ec2.DescribeInstanceTypesOutput{
 			InstanceTypes: []types.InstanceTypeInfo{{EbsInfo: &types.EbsInfo{}}},
@@ -3258,18 +3258,37 @@ func TestAttachDiskFailsOverMultiAZVolume(t *testing.T) {
 	assert.Equal(t, defaultPath, devicePath)
 }
 
+func TestAttachDiskConcurrentLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mockEC2 := NewMockEC2API(gomock.NewController(t))
+		c := newCloud(mockEC2)
+		instanceErr := errors.New("instance lookup failed")
+		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), createInstanceRequest(defaultNodeID)).
+			Do(func(context.Context, *ec2.DescribeInstancesInput, ...func(*ec2.Options)) {
+				time.Sleep(time.Second)
+			}).Return(nil, instanceErr)
+		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), createVolumeRequest(defaultVolumeID)).
+			Do(func(context.Context, *ec2.DescribeVolumesInput, ...func(*ec2.Options)) {
+				time.Sleep(2 * time.Second)
+			}).Return(nil, ErrNotFound)
+
+		start := time.Now()
+		_, err := c.AttachDisk(t.Context(), defaultVolumeID, defaultNodeID, false)
+		require.ErrorIs(t, err, instanceErr)
+		assert.Equal(t, 2*time.Second, time.Since(start))
+	})
+}
+
 func TestAttachDiskMultiAZCheckVolumeNotFound(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockEC2 := NewMockEC2API(mockCtrl)
 	c := newCloud(mockEC2)
 
-	gomock.InOrder(
-		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(newDescribeInstancesOutput(defaultNodeID), nil),
-		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(nil, &smithy.GenericAPIError{
-			Code:    "InvalidVolume.NotFound",
-			Message: "volume not found",
-		}),
-	)
+	mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(newDescribeInstancesOutput(defaultNodeID), nil)
+	mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(nil, &smithy.GenericAPIError{
+		Code:    "InvalidVolume.NotFound",
+		Message: "volume not found",
+	})
 
 	_, err := c.AttachDisk(t.Context(), defaultVolumeID, defaultNodeID, false)
 	require.ErrorIs(t, err, ErrNotFound)
@@ -3279,12 +3298,12 @@ func TestAttachDiskProbesVolumeWithoutMultiAZMarker(t *testing.T) {
 	mockEC2 := NewMockEC2API(gomock.NewController(t))
 	c := newCloud(mockEC2)
 
+	instance := mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(newDescribeInstancesOutput(defaultNodeID), nil)
 	gomock.InOrder(
-		mockEC2.EXPECT().DescribeInstances(testutil.AnyContext(), gomock.Eq(createInstanceRequest(defaultNodeID))).Return(newDescribeInstancesOutput(defaultNodeID), nil),
 		mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), gomock.Eq(createVolumeRequest(defaultVolumeID))).Return(&ec2.DescribeVolumesOutput{
 			Volumes: []types.Volume{{VolumeId: aws.String(defaultVolumeID)}},
 		}, nil),
-		mockEC2.EXPECT().DescribeInstanceTypes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeInstanceTypesInput{})).Return(&ec2.DescribeInstanceTypesOutput{
+		mockEC2.EXPECT().DescribeInstanceTypes(testutil.AnyContext(), testutil.EC2Input(&ec2.DescribeInstanceTypesInput{})).After(instance).Return(&ec2.DescribeInstanceTypesOutput{
 			InstanceTypes: []types.InstanceTypeInfo{{EbsInfo: &types.EbsInfo{}}},
 		}, nil),
 		mockEC2.EXPECT().AttachVolume(testutil.AnyContext(), gomock.Eq(createAttachRequest(defaultVolumeID, defaultNodeID, defaultPath)), testutil.EC2Options()).Return(&ec2.AttachVolumeOutput{}, nil),
