@@ -869,14 +869,13 @@ func (c *cloud) CreateDisk(ctx context.Context, volumeName string, diskOptions *
 		standbyZones:       standbyZones,
 	}
 
-	iopsLimits := c.getVolumeLimits(ctx, createType, azParams)
-
 	if diskOptions.IOPS > 0 {
 		iops = diskOptions.IOPS
 	} else if diskOptions.IOPSPerGB > 0 {
 		iops = diskOptions.IOPSPerGB * capacityGiB
 	}
 	if iops > 0 {
+		iopsLimits := c.getVolumeLimits(ctx, createType, azParams)
 		iops = capIOPS(createType, capacityGiB, iops, iopsLimits, diskOptions.AllowIOPSPerGBIncrease)
 	}
 
