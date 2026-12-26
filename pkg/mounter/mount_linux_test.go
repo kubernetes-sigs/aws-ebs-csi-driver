@@ -29,10 +29,24 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 	"k8s.io/mount-utils"
 	utilexec "k8s.io/utils/exec"
 	fakeexec "k8s.io/utils/exec/testing"
 )
+
+func TestGetBlockSizeBytesErrors(t *testing.T) {
+	m := &NodeMounter{}
+	path := filepath.Join(t.TempDir(), "device")
+	size, err := m.GetBlockSizeBytes(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, int64(-1), size)
+
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	size, err = m.GetBlockSizeBytes(path)
+	require.ErrorIs(t, err, unix.ENOTTY)
+	assert.Equal(t, int64(-1), size)
+}
 
 func TestNeedResize(t *testing.T) {
 	testcases := []struct {
