@@ -3305,23 +3305,28 @@ func TestDetachDiskRequiresNodeID(t *testing.T) {
 }
 
 func TestDetachDiskReleasesLocalReservation(t *testing.T) {
-	mockEC2 := NewMockEC2API(gomock.NewController(t))
-	c := newCloud(mockEC2).(*cloud)
-	instance := &types.Instance{InstanceId: aws.String(defaultNodeID)}
-	device, err := c.dm.NewDevice(instance, defaultVolumeID, new(sync.Map), 1)
-	require.NoError(t, err)
-	device.Taint()
-	device.Release(false)
-	reserved, err := c.dm.GetDevice(instance, defaultVolumeID)
-	require.NoError(t, err)
-	require.True(t, reserved.IsAlreadyAssigned)
+	for _, code := range []string{"InvalidAttachment.NotFound", "InvalidInstanceID.NotFound"} {
+		t.Run(code, func(t *testing.T) {
+			mockEC2 := NewMockEC2API(gomock.NewController(t))
+			c, ok := newCloud(mockEC2).(*cloud)
+			require.True(t, ok)
+			instance := &types.Instance{InstanceId: aws.String(defaultNodeID)}
+			device, err := c.dm.NewDevice(instance, defaultVolumeID, new(sync.Map), 1)
+			require.NoError(t, err)
+			device.Taint()
+			device.Release(false)
+			reserved, err := c.dm.GetDevice(instance, defaultVolumeID)
+			require.NoError(t, err)
+			require.True(t, reserved.IsAlreadyAssigned)
 
-	mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), createDetachRequest(defaultVolumeID, defaultNodeID), testutil.EC2Options()).
-		Return(nil, &smithy.GenericAPIError{Code: "InvalidAttachment.NotFound"})
-	require.ErrorIs(t, c.DetachDisk(t.Context(), defaultVolumeID, defaultNodeID), ErrNotFound)
-	remaining, err := c.dm.GetDevice(instance, defaultVolumeID)
-	require.NoError(t, err)
-	assert.False(t, remaining.IsAlreadyAssigned)
+			mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), createDetachRequest(defaultVolumeID, defaultNodeID), testutil.EC2Options()).
+				Return(nil, &smithy.GenericAPIError{Code: code})
+			require.ErrorIs(t, c.DetachDisk(t.Context(), defaultVolumeID, defaultNodeID), ErrNotFound)
+			remaining, err := c.dm.GetDevice(instance, defaultVolumeID)
+			require.NoError(t, err)
+			assert.False(t, remaining.IsAlreadyAssigned)
+		})
+	}
 }
 
 func TestDetachDisk(t *testing.T) {
@@ -3345,16 +3350,6 @@ func TestDetachDisk(t *testing.T) {
 					mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), detachRequest, testutil.EC2Options()).Return(nil, nil),
 					mockEC2.EXPECT().DescribeVolumes(testutil.AnyContext(), volumeRequest).Return(createDescribeVolumesOutput([]*string{&volumeID}, nodeID, "", "detached"), nil),
 				)
-			},
-		},
-		{
-			name:     "missing instance",
-			volumeID: defaultVolumeID,
-			nodeID:   defaultNodeID,
-			expErr:   ErrNotFound,
-			mockFunc: func(mockEC2 *MockEC2API, ctx context.Context, volumeID, nodeID string) {
-				mockEC2.EXPECT().DetachVolume(testutil.AnyContext(), createDetachRequest(volumeID, nodeID), testutil.EC2Options()).
-					Return(nil, &smithy.GenericAPIError{Code: "InvalidInstanceID.NotFound"})
 			},
 		},
 		{
