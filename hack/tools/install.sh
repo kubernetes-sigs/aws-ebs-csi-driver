@@ -25,7 +25,7 @@ CT_VERSION="v3.15.0"
 # https://github.com/eksctl-io/eksctl
 EKSCTL_VERSION="v0.234.0"
 # https://github.com/onsi/ginkgo
-GINKGO_VERSION="v2.40.2"
+GINKGO_VERSION="v2.41.0"
 # https://github.com/golangci/golangci-lint
 GOLANGCI_LINT_VERSION="v2.16.0"
 # https://github.com/hairyhenderson/gomplate
