@@ -1701,6 +1701,7 @@ type volumeInitialization struct {
 }
 
 // IsVolumeInitialized calls EC2 DescribeVolumeStatus and returns whether the volume is initialized.
+// It returns ctx.Err() if ctx is done while it waits for the estimated initialization time or a slow batch.
 func (c *cloud) IsVolumeInitialized(ctx context.Context, volumeID string) (bool, error) {
 	var volumeStatusItem *types.VolumeStatusItem
 	var err error
@@ -1719,20 +1720,25 @@ func (c *cloud) IsVolumeInitialized(ctx context.Context, volumeID string) (bool,
 	switch {
 	// Case 1: We've never called DVS for volume. Call DVS ASAP.
 	case !ok:
-		volumeStatusItem, err = c.describeVolumeStatus(volumeID, true /* callASAP */)
+		volumeStatusItem, err = c.describeVolumeStatus(ctx, volumeID, true /* callASAP */)
 	// Case 2: We already know volume is initialized. Don't call DVS.
 	case volInit.initialized:
 		return true, nil
 	// Case 3: We know volume is initializing, but there is no SLA. Call DVS eventually during next slow batch.
 	case volInit.estimatedInitializationTime.IsZero():
-		volumeStatusItem, err = c.describeVolumeStatus(volumeID, false /* callASAP */)
+		volumeStatusItem, err = c.describeVolumeStatus(ctx, volumeID, false /* callASAP */)
+		if err != nil && ctx.Err() != nil {
+			// The slow batch result is dropped, so make the next call check DVS right away.
+			// Otherwise a caller whose timeout is shorter than the slow batch delay may never get a result.
+			c.volumeInitializations.Set(volumeID, &volumeInitialization{estimatedInitializationTime: time.Now()})
+		}
 	// Case 4: We have an estimated time for initialization. Wait to call DVS again until then unless RPC ctx is done.
 	case !volInit.initialized:
 		util.WaitUntilTimeOrContext(ctx, volInit.estimatedInitializationTime)
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		volumeStatusItem, err = c.describeVolumeStatus(volumeID, true /* callASAP */)
+		volumeStatusItem, err = c.describeVolumeStatus(ctx, volumeID, true /* callASAP */)
 	}
 	if err != nil {
 		return false, err
@@ -1812,18 +1818,29 @@ func execBatchDescribeVolumeStatus(svc util.EC2API, input []string) (map[string]
 
 // describeVolumeStatus will return the VolumeStatusItem associated with volumeID from EC2 DescribeVolumeStatus
 // Set callASAP to true if you need status within seconds (Otherwise it may take minutes).
-func (c *cloud) describeVolumeStatus(volumeID string, callASAP bool) (*types.VolumeStatusItem, error) {
-	ch := make(chan batcher.BatchResult[*types.VolumeStatusItem])
+// When callASAP is false, it returns ctx.Err() if ctx is done before the result arrives.
+func (c *cloud) describeVolumeStatus(ctx context.Context, volumeID string, callASAP bool) (*types.VolumeStatusItem, error) {
+	// Buffered so the batcher never blocks sending a result that no one is waiting for.
+	ch := make(chan batcher.BatchResult[*types.VolumeStatusItem], 1)
 
 	var b volumeStatusBatcher
+	// A fast check is bounded by fastVolumeStatusBatchMaxDelay plus batchDescribeTimeout,
+	// so it waits for its result even after ctx is done and lets the caller cache it.
+	var done <-chan struct{}
 	if callASAP {
 		b = c.bm.volumeStatusIDBatcherFast
 	} else {
 		b = c.bm.volumeStatusIDBatcherSlow
+		done = ctx.Done()
 	}
 	b.AddTask(volumeID, ch)
 
-	r := <-ch
+	var r batcher.BatchResult[*types.VolumeStatusItem]
+	select {
+	case r = <-ch:
+	case <-done:
+		return nil, ctx.Err()
+	}
 
 	if r.Err != nil {
 		return nil, r.Err

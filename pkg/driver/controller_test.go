@@ -25,6 +25,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -6397,6 +6398,48 @@ func TestControllerUnpublishVolume(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestControllerUnpublishVolumeAfterPublishDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		volumeID := "vol-test"
+		awsDriver, _, mockCloud := createControllerService(t)
+		publishCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+
+		mockCloud.EXPECT().AttachDisk(gomock.Eq(publishCtx), gomock.Eq(volumeID), gomock.Eq(expInstanceID), false).Return(expDevicePath, nil)
+		// The volume never finishes initializing, so the attach waits until its deadline passes.
+		mockCloud.EXPECT().IsVolumeInitialized(gomock.Eq(publishCtx), gomock.Eq(volumeID)).DoAndReturn(func(ctx context.Context, _ string) (bool, error) {
+			<-ctx.Done()
+			return false, ctx.Err()
+		})
+		mockCloud.EXPECT().DetachDisk(testutil.AnyContext(), gomock.Eq(volumeID), gomock.Eq(expInstanceID)).Return(nil)
+
+		publishErr := make(chan error, 1)
+		go func() {
+			var err error
+			// Send from a defer so a gomock failure here fails the test instead of deadlocking it.
+			defer func() { publishErr <- err }()
+			_, err = awsDriver.ControllerPublishVolume(publishCtx, &csi.ControllerPublishVolumeRequest{
+				VolumeId: volumeID,
+				NodeId:   expInstanceID,
+				VolumeCapability: &csi.VolumeCapability{
+					AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+					AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
+				},
+				VolumeContext: map[string]string{BlockAttachUntilInitializedKey: trueStr},
+			})
+		}()
+		synctest.Wait()
+
+		unpublishReq := &csi.ControllerUnpublishVolumeRequest{VolumeId: volumeID, NodeId: expInstanceID}
+		_, err := awsDriver.ControllerUnpublishVolume(t.Context(), unpublishReq)
+		assert.Equal(t, codes.Aborted, status.Code(err), "detach should be rejected with Aborted while the attach is running")
+
+		require.Equal(t, codes.Internal, status.Code(<-publishErr))
+		_, err = awsDriver.ControllerUnpublishVolume(t.Context(), unpublishReq)
+		require.NoError(t, err)
+	})
 }
 
 func TestControllerExpandVolume(t *testing.T) {
