@@ -19,13 +19,13 @@ set -euo pipefail
 readonly PKG_ROOT="$(git rev-parse --show-toplevel)"
 
 # https://github.com/aws/aws-cli/tags
-AWSCLI_VERSION="2.44.9"
+AWSCLI_VERSION="2.44.11"
 # https://github.com/helm/chart-testing
 CT_VERSION="v3.15.0"
 # https://github.com/eksctl-io/eksctl
 EKSCTL_VERSION="v0.234.0"
 # https://github.com/onsi/ginkgo
-GINKGO_VERSION="v2.41.0"
+GINKGO_VERSION="v2.41.1"
 # https://github.com/golangci/golangci-lint
 GOLANGCI_LINT_VERSION="v2.16.0"
 # https://github.com/hairyhenderson/gomplate
