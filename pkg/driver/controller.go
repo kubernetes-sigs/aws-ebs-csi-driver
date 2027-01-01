@@ -153,6 +153,9 @@ func (d *ControllerService) CreateVolume(ctx context.Context, req *csi.CreateVol
 	tProps := new(template.PVProps)
 
 	for key, value := range req.GetParameters() {
+		if err := validateBooleanParameter(key, value); err != nil {
+			return nil, err
+		}
 		switch strings.ToLower(key) {
 		case "fstype":
 			klog.InfoS("\"fstype\" is deprecated, please use \"csi.storage.k8s.io/fstype\" instead")
@@ -1511,6 +1514,25 @@ func validateFormattingOption(volumeCapabilities []*csi.VolumeCapability, paramN
 
 func isTrue(value string) bool {
 	return value == trueStr
+}
+
+// validateBooleanParameter rejects values other than "true" and "false"
+// for boolean parameters. Without this check, isTrue silently treats any
+// other value (for example a typo such as "ture") as false, which can
+// provision a volume without the requested property, such as encryption.
+// Non-boolean parameters are left to their own validation.
+func validateBooleanParameter(key, value string) error {
+	switch strings.ToLower(key) {
+	case AllowAutoIOPSIncreaseOnModifyKey, AllowAutoIOPSPerGBIncreaseKey,
+		BlockAttachUntilInitializedKey, EncryptedKey, Ext4BigAllocKey,
+		Ext4EncryptionSupportKey:
+	default:
+		return nil
+	}
+	if value != trueStr && value != "false" {
+		return status.Errorf(codes.InvalidArgument, "invalid value %q for parameter %q: must be %q or %q", value, key, trueStr, "false")
+	}
+	return nil
 }
 
 func (d *ControllerService) cleanupSnapshotOnError(ctx context.Context, snapshotID, snapshotName string, originalErr error, errorMsg string) error {
