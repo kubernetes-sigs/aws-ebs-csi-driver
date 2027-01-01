@@ -58,6 +58,33 @@ const (
 	testSourceVolID = "source-volume-id"
 )
 
+func TestValidateBooleanParameter(t *testing.T) {
+	booleanKeys := []string{
+		AllowAutoIOPSIncreaseOnModifyKey,
+		AllowAutoIOPSPerGBIncreaseKey,
+		BlockAttachUntilInitializedKey,
+		EncryptedKey,
+		Ext4BigAllocKey,
+		Ext4EncryptionSupportKey,
+	}
+	for _, key := range booleanKeys {
+		require.NoError(t, validateBooleanParameter(key, "true"), key)
+		require.NoError(t, validateBooleanParameter(key, "false"), key)
+	}
+
+	for _, value := range []string{"ture", "yes", "1", "True", ""} {
+		err := validateBooleanParameter(EncryptedKey, value)
+		require.Error(t, err, value)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), value)
+	}
+
+	// Parameter keys are matched case-insensitively, as in CreateVolume.
+	require.Error(t, validateBooleanParameter("Encrypted", "ture"))
+
+	// Non-boolean parameters are left to their own validation.
+	require.NoError(t, validateBooleanParameter(VolumeTypeKey, "gp3"))
+}
+
 func TestCreateVolume(t *testing.T) {
 	stdVolCap := []*csi.VolumeCapability{
 		{
