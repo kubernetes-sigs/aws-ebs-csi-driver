@@ -194,6 +194,9 @@ func parseModifyVolumeParameters(params map[string]string) (*modifyVolumeRequest
 	var noValidationTags = make(map[string]string)
 	tProps := new(template.PVProps)
 	for key, value := range params {
+		if err := validateBooleanParameter(key, value); err != nil {
+			return nil, err
+		}
 		switch key {
 		case ModificationKeyIOPS:
 			iops, err := strconv.ParseInt(value, 10, 32)
