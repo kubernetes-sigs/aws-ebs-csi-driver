@@ -1,15 +1,15 @@
 module github.com/kubernetes-sigs/aws-ebs-csi-driver/tests/e2e
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.51.3
-	github.com/aws/aws-sdk-go-v2/config v1.34.4
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.1
+	github.com/aws/aws-sdk-go-v2 v1.51.5
+	github.com/aws/aws-sdk-go-v2/config v1.34.6
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.3
 	github.com/aws/aws-sdk-go-v2/service/fis v1.48.4
 	github.com/google/uuid v1.6.0
 	github.com/kubernetes-csi/external-snapshotter/client/v4 v4.2.0
 	github.com/kubernetes-sigs/aws-ebs-csi-driver v1.70.0
-	github.com/onsi/ginkgo/v2 v2.41.0
-	github.com/onsi/gomega v1.47.6
+	github.com/onsi/ginkgo/v2 v2.41.2
+	github.com/onsi/gomega v1.47.8
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v1.5.2
@@ -27,19 +27,19 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.4 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.18 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.21 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.21 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.21 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.33 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.21 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sagemaker v1.303.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.4 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.4 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.4 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.4 // indirect
-	github.com/aws/smithy-go v1.33.1 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.6 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.20 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.23 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.23 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.23 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.34 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.23 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sagemaker v1.304.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.6 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.6 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.6 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.6 // indirect
+	github.com/aws/smithy-go v1.34.0 // indirect
 	github.com/awslabs/volume-modifier-for-k8s v0.10.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
@@ -60,17 +60,17 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/go-openapi/jsonpointer v1.0.5 // indirect
+	github.com/go-openapi/jsonpointer v1.0.6 // indirect
 	github.com/go-openapi/jsonreference v1.0.5 // indirect
-	github.com/go-openapi/swag/jsonutils v0.31.0 // indirect
-	github.com/go-openapi/swag/pools v0.31.0 // indirect
-	github.com/go-openapi/swag/typeutils v0.31.0 // indirect
+	github.com/go-openapi/swag/jsonutils v0.33.0 // indirect
+	github.com/go-openapi/swag/pools v0.33.0 // indirect
+	github.com/go-openapi/swag/typeutils v0.33.0 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/gnostic-models v0.7.3 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
-	github.com/google/pprof v0.0.0-20261226191747-6a9d7e0fa8d5 // indirect
+	github.com/google/pprof v0.0.0-20261230204839-d7239a2d8d7f // indirect
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
