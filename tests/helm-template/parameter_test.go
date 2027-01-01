@@ -188,10 +188,13 @@ func podSpec(t *testing.T, r obj) obj {
 // findContainer finds a container by name in a pod spec.
 func findContainer(t *testing.T, ps obj, name string) obj {
 	t.Helper()
-	for _, c := range nestedSlice(t, ps, "containers") {
-		cm := mustObj(t, c)
-		if cm["name"] == name {
-			return cm
+	for _, field := range []string{"containers", "initContainers"} {
+		containers, _ := ps[field].([]any)
+		for _, c := range containers {
+			cm := mustObj(t, c)
+			if cm["name"] == name {
+				return cm
+			}
 		}
 	}
 	t.Fatalf("container %q not found", name)
